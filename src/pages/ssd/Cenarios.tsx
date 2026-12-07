@@ -72,13 +72,13 @@ const LINE_COLORS = ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed', '#08
 
 // ── Textos explicativos exibidos abaixo do título de cada aba de configuração ──
 const TEXTO_SELECAO_SIMULACAO =
-  'Selecione as fontes de água que farão parte da simulação, combinando cenários (climáticos, ocupação da terra e outros) ou de demanda com estratégias de intervenção. (quebra de linha) Cada combinação corresponde a um conjunto de dados previamente importado na base. Só é possível adicionar combinações que já possuam dados de simulação disponíveis.'
+  'Selecione as fontes de água que farão parte da simulação, combinando cenários (climáticos, ocupação da terra e outros) ou de demanda com estratégias de intervenção. Cada combinação corresponde a um conjunto de dados previamente importado na base. Só é possível adicionar combinações que já possuam dados de simulação disponíveis.'
 
 const TEXTO_PARAMETROS_SISTEMA =
   'Defina os limiares que classificam a segurança hídrica da região e escolha se a demanda e as perdas serão calculadas pelo sistema ou lidas dos dados importados.'
 
 const TEXTO_INDICE_SEGURANCA =
-  'O Índice de Segurança Hídrica é a razão entre o volume distribuído e a demanda, de 0 a 1 (1 = demanda totalmente atendida). (quebra de linha) Esse índice auxilia a avaliar o desempenho do sistema de abastecimento de água. (quebra de linha) Os limiares definem as faixas que classificam cada mês da simulação. Devem obedecer à ordem Alerta > Crise > Colapso.'
+  'O Índice de Segurança Hídrica é a razão entre o volume distribuído e a demanda, de 0 a 1 (1 = demanda totalmente atendida). Esse índice auxilia a avaliar o desempenho do sistema de abastecimento de água. Os limiares definem as faixas que classificam cada mês da simulação. Devem obedecer à ordem Alerta > Crise > Colapso.'
 
 const TEXTO_DEMANDA_AUTOMATICA =
   'A demanda de cada mês é calculada pelo sistema: a população inicial cresce a cada ano conforme o cenário de demanda e é multiplicada pelo consumo per capita do cenário de consumo. Desmarcada, são usados os valores de demanda importados.'
@@ -472,6 +472,23 @@ export default function Cenarios() {
 
   const [selecoes, setSelecoes] = useState<SelecaoCenario[]>([])
   const [selecaoLoading, setSelecaoLoading] = useState(true)
+  // Combinações de todos os usuários (visão "Todos") e nome de quem criou.
+  // `selecoes` continua sendo só a lista do usuário — é ela que a simulação usa.
+  const [todasSelecoes, setTodasSelecoes] = useState<SelecaoCenario[]>([])
+  const [nomesUsuarios, setNomesUsuarios] = useState<Record<string, string>>({})
+  const [usuarioAtualId, setUsuarioAtualId] = useState<string | null>(null)
+  const [verModelos, setVerModelos] = useState<'meus' | 'todos'>(() => {
+    try {
+      return localStorage.getItem('ssd_ver_modelos') === 'todos' ? 'todos' : 'meus'
+    } catch {
+      return 'meus'
+    }
+  })
+  // Modelos da fonte escolhida em "Adicionar nova fonte" (guia de montagem)
+  const [modelosFonte, setModelosFonte] = useState<
+    { id_mod: number; cenario: string[]; estrategia: string[]; comDados: boolean }[]
+  >([])
+  const [carregandoModelosFonte, setCarregandoModelosFonte] = useState(false)
 
   const [idFonte, setIdFonte] = useState('')
   const [idTc, setIdTc] = useState('')
@@ -549,7 +566,6 @@ export default function Cenarios() {
       .select(
         `id, id_fonte, selecionado, criado_at, id_usuario, cenarios, estrategias, fonte_agua ( nome_fonte )`,
       )
-      .eq('id_usuario', user.id)
       .order('criado_at', { ascending: false })
 
     if (error) {
@@ -558,10 +574,58 @@ export default function Cenarios() {
       return
     }
 
-    const userLabel = user.email ?? user.id.slice(0, 8) + '…'
-    setSelecoes((rows ?? []).map((r: any) => ({ ...r, _userLabel: userLabel })))
+    const todas = (rows ?? []) as any[]
+    setUsuarioAtualId(user.id)
+    setTodasSelecoes(todas)
+    setSelecoes(todas.filter((r) => r.id_usuario === user.id))
+    // Nome de quem criou cada combinação (perfis_usuarios)
+    const ids = Array.from(new Set(todas.map((r) => r.id_usuario).filter(Boolean)))
+    if (ids.length > 0) {
+      const { data: perfis } = await supabase.from('perfis_usuarios').select('id, nome, email').in('id', ids)
+      setNomesUsuarios(
+        Object.fromEntries(((perfis as any[]) || []).map((u) => [u.id, u.nome || u.email || 'usuário'])),
+      )
+    }
     setSelecaoLoading(false)
   }, [])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ssd_ver_modelos', verModelos)
+    } catch {
+      // armazenamento indisponível — a preferência vale só nesta visita
+    }
+  }, [verModelos])
+
+  // Modelos da fonte escolhida: permitem guiar a montagem da combinação
+  // (opções sem dados ficam desabilitadas) e listar as combinações prontas.
+  useEffect(() => {
+    if (!idFonte) {
+      setModelosFonte([])
+      return
+    }
+    let ativo = true
+    setCarregandoModelosFonte(true)
+    supabase
+      .from('modelos')
+      .select('id_mod, cenario, estrategia, importado_em')
+      .eq('id_fonte', Number(idFonte))
+      .then(({ data }) => {
+        if (!ativo) return
+        setModelosFonte(
+          ((data as any[]) || []).map((m) => ({
+            id_mod: m.id_mod,
+            cenario: Array.isArray(m.cenario) ? m.cenario.map(String) : [],
+            estrategia: Array.isArray(m.estrategia) ? m.estrategia.map(String) : [],
+            comDados: !!m.importado_em,
+          })),
+        )
+        setCarregandoModelosFonte(false)
+      })
+    return () => {
+      ativo = false
+    }
+  }, [idFonte])
 
   const fetchSimulacoes = useCallback(async () => {
     setSimulacoesLoading(true)
@@ -715,6 +779,41 @@ export default function Cenarios() {
     ),
   )
 
+  // ── Guia de montagem da combinação ──────────────────────────────────────
+  // Os dados existem para a combinação completa; a cada escolha, verifica se
+  // ainda há algum modelo com dados que contenha tudo o que já foi escolhido.
+  const contemTodos = (lista: string[], itens: string[]) => itens.every((i) => lista.includes(i))
+  const guiaAtiva = !!idFonte && !carregandoModelosFonte
+  const modelosComDados = modelosFonte.filter((m) => m.comDados)
+  const modelosCompativeis = modelosComDados.filter(
+    (m) => contemTodos(m.cenario, draftCenarios) && contemTodos(m.estrategia, draftEstrategias),
+  )
+  const combinacaoCompleta = modelosCompativeis.some(
+    (m) => conjunto(m.cenario) === conjunto(draftCenarios) && conjunto(m.estrategia) === conjunto(draftEstrategias),
+  )
+  const tipoDisponivel = (t: any) =>
+    !guiaAtiva ||
+    modelosCompativeis.some((m) => m.cenario.some((c) => c.startsWith(`${t.descricao}: `) && !draftCenarios.includes(c)))
+  const cenarioDisponivel = (c: any) => {
+    if (!guiaAtiva) return true
+    const t = refData.tiposCenario.find((x: any) => x.id_tc.toString() === idTc)
+    if (!t) return false
+    const label = `${t.descricao}: ${c.cenarios}`
+    return !draftCenarios.includes(label) && modelosCompativeis.some((m) => m.cenario.includes(label))
+  }
+  const acaoDisponivel = (a: any) =>
+    !guiaAtiva || (!draftEstrategias.includes(a.descricao) && modelosCompativeis.some((m) => m.estrategia.includes(a.descricao)))
+  const combinacoesDisponiveis = Array.from(
+    new Map(modelosComDados.map((m) => [`${conjunto(m.cenario)}|${conjunto(m.estrategia)}`, m])).values(),
+  )
+  const combinacaoNaMinhaLista = (cenarios: string[], estrategias: string[]) =>
+    selecoes.some(
+      (s) =>
+        s.id_fonte === Number(idFonte) &&
+        conjunto(s.cenarios) === conjunto(cenarios) &&
+        conjunto(s.estrategias) === conjunto(estrategias),
+    )
+
   const handleFonteChange = (novaFonte: string) => {
     setIdFonte(novaFonte)
     setIdTc('')
@@ -808,8 +907,89 @@ export default function Cenarios() {
     }
   }
 
+  // Linhas da tabela de modelos: na visão "Meus", a lista do usuário; na visão
+  // "Todos", uma linha por combinação (fonte + cenários + estratégias), com
+  // quem a criou e a cópia do usuário, se houver.
+  type LinhaModelo = {
+    chave: string
+    id_fonte: number
+    nome_fonte: string
+    cenarios: string[]
+    estrategias: string[]
+    criado_at: string | null
+    criadores: string[]
+    minha: SelecaoCenario | null
+  }
+  const linhasModelos: LinhaModelo[] = (() => {
+    const nomeFonte = (s: SelecaoCenario) => s.fonte_agua?.nome_fonte ?? `Fonte ${s.id_fonte}`
+    if (verModelos === 'meus')
+      return selecoes.map((s) => ({
+        chave: s.id,
+        id_fonte: s.id_fonte,
+        nome_fonte: nomeFonte(s),
+        cenarios: Array.isArray(s.cenarios) ? s.cenarios : [],
+        estrategias: Array.isArray(s.estrategias) ? s.estrategias : [],
+        criado_at: s.criado_at,
+        criadores: [s.id_usuario],
+        minha: s,
+      }))
+    const grupos = new Map<string, LinhaModelo>()
+    todasSelecoes.forEach((s) => {
+      const chave = `${s.id_fonte}|${conjunto(s.cenarios)}|${conjunto(s.estrategias)}`
+      const g = grupos.get(chave)
+      const minhaRow = s.id_usuario === usuarioAtualId ? selecoes.find((x) => x.id === s.id) || s : null
+      if (!g) {
+        grupos.set(chave, {
+          chave,
+          id_fonte: s.id_fonte,
+          nome_fonte: nomeFonte(s),
+          cenarios: Array.isArray(s.cenarios) ? s.cenarios : [],
+          estrategias: Array.isArray(s.estrategias) ? s.estrategias : [],
+          criado_at: s.criado_at,
+          criadores: [s.id_usuario],
+          minha: minhaRow,
+        })
+        return
+      }
+      if (!g.criadores.includes(s.id_usuario)) g.criadores.push(s.id_usuario)
+      if (s.criado_at && (!g.criado_at || s.criado_at < g.criado_at)) g.criado_at = s.criado_at
+      // Com mais de uma cópia do próprio usuário, prioriza a que está marcada
+      if (minhaRow && (!g.minha || (!g.minha.selecionado && minhaRow.selecionado))) g.minha = minhaRow
+    })
+    return Array.from(grupos.values())
+  })()
+
+  // Copia para a lista do usuário uma combinação criada por outro usuário e a
+  // marca para a simulação (a seleção de cada usuário é independente).
+  const usarCombinacao = async (l: LinhaModelo) => {
+    if (selecoes.some((s) => s.id_fonte === l.id_fonte && s.selecionado)) {
+      toast.error('Já existe uma configuração ativa para esta fonte. Desmarque-a antes de selecionar outra.')
+      return
+    }
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+    if (!user) return toast.error('Usuário não autenticado')
+    const { error } = await supabase.from('selecao_cenarios').insert({
+      id_fonte: l.id_fonte,
+      cenarios: l.cenarios,
+      estrategias: l.estrategias,
+      selecionado: true,
+      id_usuario: user.id,
+    })
+    if (error) return toast.error(`Erro ao usar a combinação: ${error.message}`)
+    toast.success('Combinação copiada para a sua lista e marcada para a simulação')
+    fetchSelecoes()
+  }
+
   const handleDeleteSelecao = async (id: string) => {
-    const { error } = await supabase.from('selecao_cenarios').delete().eq('id', id)
+    // Só remove combinações do próprio usuário (a cópia dele)
+    if (!usuarioAtualId) return
+    const { error } = await supabase
+      .from('selecao_cenarios')
+      .delete()
+      .eq('id', id)
+      .eq('id_usuario', usuarioAtualId)
     if (error) toast.error('Erro ao remover seleção')
     else fetchSelecoes()
   }
@@ -1609,6 +1789,77 @@ export default function Cenarios() {
                   </div>
 
                   {idFonte && (
+                    <div className="border rounded-lg bg-white p-3 space-y-2">
+                      <h4 className="text-xs font-semibold text-slate-700">
+                        Combinações com dados disponíveis para esta fonte
+                      </h4>
+                      {carregandoModelosFonte ? (
+                        <p className="text-xs text-muted-foreground">Carregando…</p>
+                      ) : combinacoesDisponiveis.length === 0 ? (
+                        <p className="text-xs text-red-600">Nenhum modelo com dados importados para esta fonte.</p>
+                      ) : (
+                        <>
+                          <p className="text-[11px] text-muted-foreground">
+                            Clique numa combinação para preenchê-la de uma vez, ou monte abaixo item por item.
+                          </p>
+                          <div className="space-y-1.5">
+                            {combinacoesDisponiveis.map((m) => {
+                              const naLista = combinacaoNaMinhaLista(m.cenario, m.estrategia)
+                              const ativa =
+                                conjunto(m.cenario) === conjunto(draftCenarios) &&
+                                conjunto(m.estrategia) === conjunto(draftEstrategias)
+                              return (
+                                <button
+                                  key={m.id_mod}
+                                  type="button"
+                                  onClick={() => {
+                                    setDraftCenarios([...m.cenario])
+                                    setDraftEstrategias([...m.estrategia])
+                                    setIdTc('')
+                                    setIdC('')
+                                    setIdAcao('')
+                                  }}
+                                  className={`w-full text-left rounded-md border px-2 py-1.5 hover:bg-slate-50 ${
+                                    ativa ? 'border-primary bg-primary/5' : ''
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {m.cenario.map((c) => (
+                                      <span
+                                        key={c}
+                                        className="bg-blue-50 border border-blue-200 text-blue-700 rounded px-1.5 py-0.5 text-[11px]"
+                                      >
+                                        {c}
+                                      </span>
+                                    ))}
+                                    {m.estrategia.map((e) => (
+                                      <span
+                                        key={e}
+                                        className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded px-1.5 py-0.5 text-[11px]"
+                                      >
+                                        {e}
+                                      </span>
+                                    ))}
+                                    {naLista && (
+                                      <span className="ml-1 text-[10px] text-muted-foreground">(já está na sua lista)</span>
+                                    )}
+                                  </div>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </>
+                      )}
+                      {!carregandoModelosFonte && modelosFonte.length > modelosComDados.length && (
+                        <p className="text-[11px] text-muted-foreground">
+                          {modelosFonte.length - modelosComDados.length} modelo(s) desta fonte cadastrado(s) sem dados
+                          importados.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {idFonte && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                       <div className="border p-4 rounded-lg bg-white space-y-3">
                         <h4 className="font-semibold text-sm">Cenários</h4>
@@ -1618,8 +1869,9 @@ export default function Cenarios() {
                           </SelectTrigger>
                           <SelectContent>
                             {filteredTipos.map((t: any) => (
-                              <SelectItem key={t.id_tc} value={t.id_tc.toString()}>
+                              <SelectItem key={t.id_tc} value={t.id_tc.toString()} disabled={!tipoDisponivel(t)}>
                                 {t.descricao}
+                                {!tipoDisponivel(t) ? ' (sem dados)' : ''}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -1630,8 +1882,13 @@ export default function Cenarios() {
                           </SelectTrigger>
                           <SelectContent>
                             {filteredCenarios.map((c: any) => (
-                              <SelectItem key={c.id_cenarios} value={c.id_cenarios.toString()}>
+                              <SelectItem
+                                key={c.id_cenarios}
+                                value={c.id_cenarios.toString()}
+                                disabled={!cenarioDisponivel(c)}
+                              >
                                 {c.cenarios}
+                                {!cenarioDisponivel(c) ? ' (sem dados)' : ''}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -1698,8 +1955,9 @@ export default function Cenarios() {
                           </SelectTrigger>
                           <SelectContent>
                             {filteredAcoes.map((a: any) => (
-                              <SelectItem key={a.id_acao} value={a.id_acao.toString()}>
+                              <SelectItem key={a.id_acao} value={a.id_acao.toString()} disabled={!acaoDisponivel(a)}>
                                 {a.descricao}
+                                {!acaoDisponivel(a) ? ' (sem dados)' : ''}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -1755,6 +2013,23 @@ export default function Cenarios() {
                     </div>
                   )}
 
+                  {guiaAtiva && (draftCenarios.length > 0 || draftEstrategias.length > 0) && (
+                    <p
+                      className={`text-xs font-medium ${
+                        combinacaoCompleta
+                          ? 'text-emerald-700'
+                          : modelosCompativeis.length > 0
+                            ? 'text-amber-700'
+                            : 'text-red-600'
+                      }`}
+                    >
+                      {combinacaoCompleta
+                        ? 'Combinação completa — há dados importados para ela.'
+                        : modelosCompativeis.length > 0
+                          ? `Combinação incompleta — ${modelosCompativeis.length} combinação(ões) com dados contém(êm) estas escolhas. Continue escolhendo cenários e estratégias, ou use a lista de combinações acima.`
+                          : 'Nenhuma combinação com dados contém estas escolhas. Remova algum item ou use a lista de combinações acima.'}
+                    </p>
+                  )}
                   <div className="flex justify-end pt-2">
                     <Button
                       onClick={handleConfirmarFonte}
@@ -1788,24 +2063,55 @@ export default function Cenarios() {
                   </div>
                 )}
 
-                {!selecaoLoading && selecoes.length === 0 && (
+                {!selecaoLoading && (
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      Modelos para simulação
+                    </h4>
+                    <div className="inline-flex rounded-md border bg-white p-0.5 text-xs">
+                      {(['meus', 'todos'] as const).map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setVerModelos(v)}
+                          className={`rounded px-3 py-1 ${
+                            verModelos === v ? 'bg-primary text-primary-foreground' : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {v === 'meus' ? 'Meus modelos' : 'Todos os modelos'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {!selecaoLoading && verModelos === 'todos' && (
+                  <p className="text-xs text-muted-foreground -mt-2">
+                    Mostra as combinações criadas por todos os usuários. Ao marcar uma combinação que não está na sua
+                    lista, ela é copiada para a sua lista — a seleção de cada usuário continua independente. Só é
+                    possível remover as combinações da sua própria lista.
+                  </p>
+                )}
+
+                {!selecaoLoading && linhasModelos.length === 0 && (
                   <div className="text-center py-8 border border-dashed rounded-lg">
                     <p className="text-sm text-muted-foreground font-medium">
-                      Nenhuma configuração salva ainda.
+                      {verModelos === 'meus' ? 'Nenhuma configuração salva ainda.' : 'Nenhuma combinação cadastrada.'}
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Use o quadro acima para adicionar fontes à simulação.
+                      Use o quadro acima para adicionar fontes à simulação
+                      {verModelos === 'meus' ? ', ou veja "Todos os modelos" para usar combinações de outros usuários.' : '.'}
                     </p>
                   </div>
                 )}
 
-                {!selecaoLoading && selecoes.length > 0 && (
+                {!selecaoLoading && linhasModelos.length > 0 && (
                   <div className="border rounded-lg overflow-hidden">
                     <div className="overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-slate-100 sticky top-0 z-10">
                           <tr>
                             <th className="px-3 py-2.5 text-center font-semibold text-slate-600 w-10">
+                              {verModelos === 'meus' && (
                               <Checkbox
                                 checked={
                                   selecoes.length > 0 && selecoes.every((s) => s.selecionado)
@@ -1835,10 +2141,11 @@ export default function Cenarios() {
                                 }}
                                 title="Marcar / desmarcar todos"
                               />
+                              )}
                             </th>
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                               Data
-                            </th>{' '}
+                            </th>
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                               Fonte
                             </th>
@@ -1848,24 +2155,34 @@ export default function Cenarios() {
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600">
                               Estratégias
                             </th>
+                            <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
+                              Criado por
+                            </th>
                             <th className="px-3 py-2.5 w-10" />
                           </tr>
                         </thead>
                         <tbody className="divide-y">
-                          {selecoes.map((sel) => (
+                          {linhasModelos.map((l) => (
                             <tr
-                              key={sel.id}
-                              className={`hover:bg-slate-50 transition-colors ${sel.selecionado ? 'bg-blue-50/40' : ''}`}
+                              key={l.chave}
+                              className={`hover:bg-slate-50 transition-colors ${l.minha?.selecionado ? 'bg-blue-50/40' : ''}`}
                             >
                               <td className="px-3 py-2.5 text-center">
                                 <Checkbox
-                                  checked={!!sel.selecionado}
-                                  onCheckedChange={(v) => handleToggleSelecao(sel.id, !!v)}
+                                  checked={!!l.minha?.selecionado}
+                                  onCheckedChange={(v) =>
+                                    l.minha ? handleToggleSelecao(l.minha.id, !!v) : v && usarCombinacao(l)
+                                  }
+                                  title={
+                                    l.minha
+                                      ? 'Marcar para a simulação'
+                                      : 'Copiar para a sua lista e marcar para a simulação'
+                                  }
                                 />
                               </td>
                               <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap">
-                                {sel.criado_at
-                                  ? new Date(sel.criado_at).toLocaleString('pt-BR', {
+                                {l.criado_at
+                                  ? new Date(l.criado_at).toLocaleString('pt-BR', {
                                       day: '2-digit',
                                       month: '2-digit',
                                       year: '2-digit',
@@ -1875,17 +2192,17 @@ export default function Cenarios() {
                                   : '-'}
                               </td>
                               <td className="px-3 py-2.5 font-medium text-slate-700 whitespace-nowrap">
-                                {sel.fonte_agua?.nome_fonte ?? `Fonte ${sel.id_fonte}`}
+                                {l.nome_fonte}
                               </td>
                               <td className="px-3 py-2.5 text-slate-600 max-w-[260px]">
-                                {Array.isArray(sel.cenarios) && sel.cenarios.length > 0 ? (
+                                {l.cenarios.length > 0 ? (
                                   <div className="flex flex-wrap gap-1">
-                                    {sel.cenarios.map((c) => (
+                                    {l.cenarios.map((t: string) => (
                                       <span
-                                        key={c}
+                                        key={t}
                                         className="inline-block bg-blue-50 border border-blue-200 text-blue-700 rounded px-1.5 py-0.5 text-[11px]"
                                       >
-                                        {c}
+                                        {t}
                                       </span>
                                     ))}
                                   </div>
@@ -1894,14 +2211,14 @@ export default function Cenarios() {
                                 )}
                               </td>
                               <td className="px-3 py-2.5 text-slate-600 max-w-[260px]">
-                                {Array.isArray(sel.estrategias) && sel.estrategias.length > 0 ? (
+                                {l.estrategias.length > 0 ? (
                                   <div className="flex flex-wrap gap-1">
-                                    {sel.estrategias.map((e) => (
+                                    {l.estrategias.map((t: string) => (
                                       <span
-                                        key={e}
+                                        key={t}
                                         className="inline-block bg-emerald-50 border border-emerald-200 text-emerald-700 rounded px-1.5 py-0.5 text-[11px]"
                                       >
-                                        {e}
+                                        {t}
                                       </span>
                                     ))}
                                   </div>
@@ -1909,14 +2226,21 @@ export default function Cenarios() {
                                   <span className="text-slate-400">-</span>
                                 )}
                               </td>
+                              <td className="px-3 py-2.5 text-slate-600">
+                                {l.criadores
+                                  .map((id) => (id === usuarioAtualId ? 'você' : nomesUsuarios[id] || 'usuário'))
+                                  .join(', ')}
+                              </td>
                               <td className="px-3 py-2.5 text-center">
-                                <button
-                                  onClick={() => handleDeleteSelecao(sel.id)}
-                                  className="text-destructive hover:text-red-700 transition-colors"
-                                  title="Remover"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {l.minha && (
+                                  <button
+                                    onClick={() => handleDeleteSelecao(l.minha!.id)}
+                                    className="text-destructive hover:text-red-700 transition-colors"
+                                    title="Remover da sua lista"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           ))}
@@ -1925,7 +2249,6 @@ export default function Cenarios() {
                     </div>
                   </div>
                 )}
-
 
                 <QuadroSimulacoes
                   simulacoes={simulacoes}
