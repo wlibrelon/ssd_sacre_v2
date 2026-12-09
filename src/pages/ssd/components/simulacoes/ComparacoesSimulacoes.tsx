@@ -13,8 +13,25 @@ import { AlertTriangle, Trophy } from 'lucide-react'
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { DESCRITIVOS, INDICADORES, formatar, valorPresente, type DefIndicador } from '../../resultadosSimulacao'
 import { dataHora, type SimulacaoGravada } from './tipos'
+import {
+  formatarIndicador,
+  lerChave,
+  metricaDe,
+  nomeMetrica,
+  sentidoDe,
+  type IndicadorCadastro,
+} from '../../indicadoresSimulacao'
 
 type ConfigIndicador = { indicador: string; incluir: boolean; sentido: 'maior' | 'menor'; peso: number }
+
+/** Critério da matriz: indicador do sistema (catálogo fixo) ou indicador para
+ * simulação (cadastro), cujo sentido vem do cadastro. */
+type Criterio = {
+  codigo: string
+  nome: string
+  formatar: (v: number | null) => string
+  extra?: { unidade: string | null; metrica: string; sentido: 'maior' | 'menor' }
+}
 
 const CORES = ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed', '#0891b2', '#be185d', '#475569']
 const SENTIDO_PADRAO: Record<string, 'maior' | 'menor'> = {
@@ -108,6 +125,64 @@ export function ComparacoesSimulacoes({
     indicador === 'vpl_custos' ? (vplPorSimulacao.get(s.id_simulacao) ?? null) : valorDe(s, indicador)
   const nomeIndicador = (d: DefIndicador) => (d.codigo === 'vpl_custos' ? `${d.nome} — ${taxaFmt} % a.a.` : d.nome)
 
+  // ── Indicadores para simulação (cadastro) ─────────────────────────────────
+  // As simulações gravam as sete métricas de cada indicador; a métrica e o
+  // sentido usados aqui são os do cadastro atual.
+  const [cadastro, setCadastro] = useState<IndicadorCadastro[]>([])
+  useEffect(() => {
+    supabase
+      .from('indicadores')
+      .select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido')
+      .then(({ data }) => setCadastro((data as IndicadorCadastro[]) || []))
+  }, [])
+
+  const nomesFontes = useMemo(() => {
+    const m = new Map<number, string>()
+    simulacoes.forEach((s) =>
+      (s.simulacao_modelos || []).forEach((mod) => {
+        if (mod.id_fonte !== null && !m.has(mod.id_fonte)) m.set(mod.id_fonte, mod.nome_fonte || `Fonte ${mod.id_fonte}`)
+      }),
+    )
+    return m
+  }, [simulacoes])
+
+  const criteriosExtras: Criterio[] = useMemo(() => {
+    const bases = new Map<string, { id_indicador: number; id_fonte: number | null }>()
+    simulacoes.forEach((s) =>
+      (s.simulacao_resultados || []).forEach((r) => {
+        const k = lerChave(r.indicador)
+        if (k && !bases.has(k.base)) bases.set(k.base, { id_indicador: k.id_indicador, id_fonte: k.id_fonte })
+      }),
+    )
+    const lista: Criterio[] = []
+    bases.forEach((b, base) => {
+      const ind = cadastro.find((c) => c.id_indicador === b.id_indicador)
+      if (!ind) return // indicador excluído do cadastro
+      const fonte = b.id_fonte !== null ? ` – ${nomesFontes.get(b.id_fonte) || `Fonte ${b.id_fonte}`}` : ''
+      lista.push({
+        codigo: base,
+        nome: `${ind.descricao || `Indicador ${ind.id_indicador}`}${fonte}${ind.unidade ? ` (${ind.unidade})` : ''}`,
+        formatar: (v) => formatarIndicador(v, ind.unidade),
+        extra: { unidade: ind.unidade, metrica: metricaDe(ind), sentido: sentidoDe(ind) },
+      })
+    })
+    return lista.sort((a, b) => a.nome.localeCompare(b.nome))
+  }, [simulacoes, cadastro, nomesFontes])
+
+  const criteriosBase: Criterio[] = INDICADORES.filter((d) => d.naMatriz).map((d) => ({
+    codigo: d.codigo,
+    nome: nomeIndicador(d),
+    formatar: (v) => formatar(v, d.formato),
+  }))
+  const criterios = [...criteriosBase, ...criteriosExtras]
+
+  /** Valor de um critério: indicador do sistema ou métrica atual do indicador para simulação. */
+  const valorCriterio = (s: SimulacaoGravada, c: Criterio) => {
+    if (!c.extra) return valor(s, c.codigo)
+    const r = s.simulacao_resultados?.find((x) => x.indicador === `${c.codigo}|${c.extra!.metrica}`)
+    return r?.valor ?? null
+  }
+
   // ── Configuração geral da matriz de decisão ───────────────────────────────
   const [config, setConfig] = useState<Record<string, ConfigIndicador>>({})
   const [configSalva, setConfigSalva] = useState<Record<string, ConfigIndicador>>({})
@@ -120,6 +195,16 @@ export function ComparacoesSimulacoes({
       .then(({ data, error }) => {
         if (error) toast.error(`Erro ao carregar a configuração da matriz: ${error.message}`)
         const c: Record<string, ConfigIndicador> = {}
+        // Indicadores para simulação já configurados
+        ;(data || []).forEach((r: any) => {
+          if (lerChave(r.indicador))
+            c[r.indicador] = {
+              indicador: r.indicador,
+              incluir: !!r.incluir,
+              sentido: r.sentido === 'maior' ? 'maior' : 'menor',
+              peso: Number(r.peso) || 0,
+            }
+        })
         INDICADORES.filter((d) => d.naMatriz).forEach((d) => {
           const r: any = (data || []).find((x: any) => x.indicador === d.codigo)
           c[d.codigo] = r
@@ -131,10 +216,25 @@ export function ComparacoesSimulacoes({
       })
   }, [])
 
+  /** Configuração de um critério; indicadores para simulação ainda sem
+   * configuração entram com peso 0 (aparecem, mas não mudam a classificação). */
+  const cfg = (c: Criterio): ConfigIndicador =>
+    c.extra
+      ? {
+          ...(config[c.codigo] || { indicador: c.codigo, incluir: true, peso: 0 }),
+          sentido: c.extra.sentido,
+        }
+      : config[c.codigo]
+
   const configAlterada = JSON.stringify(config) !== JSON.stringify(configSalva)
   const salvarConfig = async () => {
     setSalvando(true)
-    const linhas = (Object.values(config) as ConfigIndicador[]).map((c) => ({ ...c, atualizado_at: new Date().toISOString() }))
+    const agora = new Date().toISOString()
+    const linhas = (Object.values(config) as ConfigIndicador[]).map((c) => {
+      // Indicador para simulação: o sentido gravado acompanha o cadastro
+      const extra = criteriosExtras.find((x) => x.codigo === c.indicador)?.extra
+      return { ...c, sentido: extra ? extra.sentido : c.sentido, atualizado_at: agora }
+    })
     const { data, error } = await supabase.from('matriz_decisao_config').upsert(linhas).select('indicador')
     setSalvando(false)
     if (error) return toast.error(`Erro ao salvar: ${error.message}`)
@@ -144,7 +244,11 @@ export function ComparacoesSimulacoes({
   }
 
   const setItem = (codigo: string, p: Partial<ConfigIndicador>) =>
-    setConfig((prev) => ({ ...prev, [codigo]: { ...prev[codigo], ...p } }))
+    setConfig((prev) => {
+      const extra = criteriosExtras.find((x) => x.codigo === codigo)?.extra
+      const atual = prev[codigo] || { indicador: codigo, incluir: true, sentido: extra?.sentido || 'menor', peso: 0 }
+      return { ...prev, [codigo]: { ...atual, ...p } }
+    })
 
   // ── Dados derivados ───────────────────────────────────────────────────────
   const fontes = useMemo(() => {
@@ -158,18 +262,31 @@ export function ComparacoesSimulacoes({
   }, [simulacoes])
 
   const matriz = useMemo(() => {
-    const incluidos = INDICADORES.filter((d) => d.naMatriz && config[d.codigo]?.incluir)
-    const linhas = incluidos.map((d) => {
-      const valores = simulacoes.map((s) => valor(s, d.codigo))
-      return { def: d, valores, ranks: rankear(valores, config[d.codigo].sentido), peso: config[d.codigo].peso }
+    const incluidos = criterios.filter((c) => cfg(c)?.incluir)
+    const linhas = incluidos.map((c) => {
+      const conf = cfg(c)
+      const valores = simulacoes.map((s) => valorCriterio(s, c))
+      // Indicador para simulação que falta em alguma simulação não entra na
+      // pontuação (as simulações não seriam comparáveis nesse critério).
+      const faltando = c.extra ? valores.filter((v) => v === null).length : 0
+      return {
+        def: c,
+        valores,
+        ranks: rankear(valores, conf.sentido),
+        peso: conf.peso,
+        sentido: conf.sentido,
+        faltando,
+        pesoEfetivo: faltando > 0 ? 0 : conf.peso,
+      }
     })
-    const somaPesos = linhas.reduce((s, l) => s + l.peso, 0)
+    const somaPesos = linhas.reduce((s, l) => s + l.pesoEfetivo, 0)
     const pontuacao = simulacoes.map((_, j) =>
-      somaPesos > 0 ? linhas.reduce((s, l) => s + l.peso * l.ranks[j], 0) / somaPesos : null,
+      somaPesos > 0 ? linhas.reduce((s, l) => s + l.pesoEfetivo * l.ranks[j], 0) / somaPesos : null,
     )
     const classificacao = rankear(pontuacao, 'menor')
     return { linhas, pontuacao, classificacao, somaPesos }
-  }, [simulacoes, config, vplPorSimulacao])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simulacoes, config, vplPorSimulacao, criteriosExtras])
 
   const serieIndice = useMemo(() => {
     const porTempo: Record<string, any> = {}
@@ -227,15 +344,21 @@ export function ComparacoesSimulacoes({
       </tr>
     )
 
-  const destaque = (d: DefIndicador, valores: (number | null)[]) => {
-    const c = config[d.codigo]
-    if (!c) return valores.map((v) => formatar(v, d.formato))
+  const destaque = (d: DefIndicador, valores: (number | null)[]) =>
+    destaqueValores(valores, config[d.codigo]?.sentido, (v) => formatar(v, d.formato))
+  const destaqueValores = (
+    valores: (number | null)[],
+    sentido: 'maior' | 'menor' | undefined,
+    fmt: (v: number | null) => string,
+  ) => {
+    if (!sentido) return valores.map((v) => fmt(v))
+    const c = { sentido }
     const validos = valores.filter((v): v is number => v !== null)
     const melhor = validos.length > 1 ? (c.sentido === 'maior' ? Math.max(...validos) : Math.min(...validos)) : null
     const pior = validos.length > 1 ? (c.sentido === 'maior' ? Math.min(...validos) : Math.max(...validos)) : null
     return valores.map((v) => (
       <span className={v !== null && melhor !== pior && v === melhor ? 'font-semibold text-emerald-700' : v !== null && melhor !== pior && v === pior ? 'text-red-600' : ''}>
-        {formatar(v, d.formato)}
+        {fmt(v)}
       </span>
     ))
   }
@@ -394,6 +517,21 @@ export function ComparacoesSimulacoes({
           {INDICADORES.map((d) => (
             <Linha key={d.codigo} rotulo={nomeIndicador(d)} celulas={destaque(d, simulacoes.map((s) => valor(s, d.codigo)))} />
           ))}
+          {criteriosExtras.length > 0 && <Linha secao rotulo="Indicadores para simulação" />}
+          {criteriosExtras.map((c) => (
+            <Linha
+              key={c.codigo}
+              rotulo={
+                <span>
+                  {c.nome}
+                  <span className="block text-[10px] font-normal text-muted-foreground">
+                    {nomeMetrica(c.extra!.metrica)} · {c.extra!.sentido === 'maior' ? 'maior é melhor' : 'menor é melhor'}
+                  </span>
+                </span>
+              }
+              celulas={destaqueValores(simulacoes.map((s) => valorCriterio(s, c)), c.extra!.sentido, c.formatar)}
+            />
+          ))}
           <Linha secao rotulo="Participação de cada fonte na captação (último mês)" />
           {fontes.map(([id, nome]) => (
             <Linha key={id} rotulo={nome} celulas={simulacoes.map((s) => formatar(valorDe(s, 'participacao_final', id), 'pct'))} />
@@ -429,17 +567,23 @@ export function ComparacoesSimulacoes({
                   key={l.def.codigo}
                   rotulo={
                     <span>
-                      {nomeIndicador(l.def)}
+                      {l.def.nome}
                       <span className="block text-[10px] font-normal text-muted-foreground">
-                        {config[l.def.codigo].sentido === 'maior' ? 'maior é melhor' : 'menor é melhor'} · peso {fmtNum(l.peso)}
+                        {l.def.extra && `${nomeMetrica(l.def.extra.metrica)} · `}
+                        {l.sentido === 'maior' ? 'maior é melhor' : 'menor é melhor'} · peso {fmtNum(l.peso)}
                       </span>
+                      {l.faltando > 0 && (
+                        <span className="block text-[10px] font-normal text-amber-700">
+                          não entra na pontuação: sem valor em {l.faltando} simulação(ões)
+                        </span>
+                      )}
                     </span>
                   }
                   estilos={l.ranks.map((r, j) => corPosicao(r, simulacoes.length, l.valores[j] === null))}
                   celulas={l.ranks.map((r, j) => (
                     <div>
                       <span className="font-semibold">{l.valores[j] === null ? 'sem valor' : `${r}º`}</span>
-                      <span className="block text-[10px] opacity-80">{formatar(l.valores[j], l.def.formato)}</span>
+                      <span className="block text-[10px] opacity-80">{l.def.formatar(l.valores[j])}</span>
                     </div>
                   ))}
                 />
@@ -475,7 +619,8 @@ export function ComparacoesSimulacoes({
               Cada célula mostra a posição da simulação no indicador (1º = melhor) e o valor; quanto mais escuro o verde,
               melhor a posição. Simulações empatadas recebem a mesma posição e a mesma cor. Simulações sem valor (em cinza)
               contam como última posição na pontuação. A classificação final ordena a média das posições ponderada pelos
-              pesos.
+              pesos. Indicadores para simulação usam a métrica e o sentido do cadastro; os que faltam em alguma das
+              simulações comparadas ficam fora da pontuação.
             </p>
           </>
         )}
@@ -486,7 +631,8 @@ export function ComparacoesSimulacoes({
               <h4 className="text-sm font-semibold text-primary">Configuração da matriz</h4>
               <p className="text-xs text-muted-foreground">
                 Configuração geral: vale para todos os usuários do SSD. Defina quais indicadores entram, o sentido de cada
-                um e o peso na pontuação.
+                um e o peso na pontuação. Indicadores para simulação novos entram com peso 0: aparecem na matriz, mas só
+                mudam a classificação depois que alguém definir um peso.
               </p>
             </div>
             <Button size="sm" onClick={salvarConfig} disabled={salvando || !configAlterada}>
@@ -504,15 +650,28 @@ export function ComparacoesSimulacoes({
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {INDICADORES.filter((d) => d.naMatriz && config[d.codigo]).map((d) => {
-                  const c = config[d.codigo]
+                {criterios.filter((d) => cfg(d)).map((d) => {
+                  const c = cfg(d)
                   return (
                     <tr key={d.codigo}>
                       <td className="px-3 py-1.5 text-center">
                         <Checkbox checked={c.incluir} onCheckedChange={(v) => setItem(d.codigo, { incluir: !!v })} />
                       </td>
-                      <td className="px-3 py-1.5">{nomeIndicador(d)}</td>
                       <td className="px-3 py-1.5">
+                        {d.nome}
+                        {d.extra && (
+                          <span className="block text-[10px] text-muted-foreground">
+                            Indicador para simulação · {nomeMetrica(d.extra.metrica)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-1.5">
+                        {d.extra ? (
+                          <span className="text-slate-600" title="Definido no cadastro do indicador">
+                            {c.sentido === 'maior' ? 'Maior é melhor' : 'Menor é melhor'}
+                            <span className="block text-[10px] text-muted-foreground">definido no cadastro</span>
+                          </span>
+                        ) : (
                         <select
                           className="border rounded px-2 py-1 text-xs bg-white"
                           value={c.sentido}
@@ -521,6 +680,7 @@ export function ComparacoesSimulacoes({
                           <option value="maior">Maior é melhor</option>
                           <option value="menor">Menor é melhor</option>
                         </select>
+                        )}
                       </td>
                       <td className="px-3 py-1.5">
                         <Input

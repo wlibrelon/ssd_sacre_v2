@@ -836,6 +836,9 @@ export type Database = {
           id_fonte: number | null
           id_indicador: number
           unidade: string | null
+          metrica: string | null
+          combinacao: string | null
+          sentido: string | null
         }
         Insert: {
           campo_extra?: string | null
@@ -843,6 +846,9 @@ export type Database = {
           id_fonte?: number | null
           id_indicador?: number
           unidade?: string | null
+          metrica?: string | null
+          combinacao?: string | null
+          sentido?: string | null
         }
         Update: {
           campo_extra?: string | null
@@ -850,6 +856,9 @@ export type Database = {
           id_fonte?: number | null
           id_indicador?: number
           unidade?: string | null
+          metrica?: string | null
+          combinacao?: string | null
+          sentido?: string | null
         }
         Relationships: [
           {
@@ -990,6 +999,75 @@ export type Database = {
           descricao?: string | null
           id_mapa?: number
           tipo?: string
+        }
+        Relationships: []
+      }
+      modelo_indicadores: {
+        Row: {
+          id: number
+          id_mod: number
+          id_indicador: number
+          arquivo: string
+          coluna: string
+          meses: number | null
+          importado_em: string | null
+          criado_at: string | null
+        }
+        Insert: {
+          id?: number
+          id_mod: number
+          id_indicador: number
+          arquivo: string
+          coluna: string
+          meses?: number | null
+          importado_em?: string | null
+          criado_at?: string | null
+        }
+        Update: {
+          id?: number
+          id_mod?: number
+          id_indicador?: number
+          arquivo?: string
+          coluna?: string
+          meses?: number | null
+          importado_em?: string | null
+          criado_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'modelo_indicadores_id_mod_fkey'
+            columns: ['id_mod']
+            isOneToOne: false
+            referencedRelation: 'modelos'
+            referencedColumns: ['id_mod']
+          },
+          {
+            foreignKeyName: 'modelo_indicadores_id_indicador_fkey'
+            columns: ['id_indicador']
+            isOneToOne: false
+            referencedRelation: 'indicadores'
+            referencedColumns: ['id_indicador']
+          },
+        ]
+      }
+      dados_indicador: {
+        Row: {
+          id_mod: number
+          id_indicador: number
+          tempo: string
+          valor: number | null
+        }
+        Insert: {
+          id_mod: number
+          id_indicador: number
+          tempo: string
+          valor?: number | null
+        }
+        Update: {
+          id_mod?: number
+          id_indicador?: number
+          tempo?: string
+          valor?: number | null
         }
         Relationships: []
       }

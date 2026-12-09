@@ -20,6 +20,17 @@ import {
 import { ComparacoesSimulacoes } from './components/simulacoes/ComparacoesSimulacoes'
 import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components/simulacoes/tipos'
 import { agregarPorTempo, calcularIndicadores, serieParaGravar } from './resultadosSimulacao'
+import {
+  METRICAS,
+  calcularSeriesIndicadores,
+  carregarDadosIndicador,
+  formatarIndicador,
+  metricaDe,
+  nomeCombinacao,
+  resultadosDosIndicadores,
+  type IndicadorCadastro,
+  type SerieIndicador,
+} from './indicadoresSimulacao'
 import { Checkbox } from '@/components/ui/checkbox'
 import { toast } from 'sonner'
 import { Trash2, Plus } from 'lucide-react'
@@ -527,9 +538,8 @@ export default function Cenarios() {
     criticos: { tempo: string; indice: number; status: StatusSeg; deficit: number }[]
   } | null>(null)
 
-  // Lista completa de indicadores aplicados — exibidos sempre que existirem,
-  // sem necessidade de seleção manual pelo usuário.
-  const [indicadores, setIndicadores] = useState<any[]>([])
+  // Séries dos indicadores para simulação na última execução (aba Indicadores)
+  const [seriesIndicadores, setSeriesIndicadores] = useState<SerieIndicador[]>([])
 
   // ── Escolhas próprias do usuário: cenários de demanda, consumo e perdas e o
   // período. Ficam em simulacao_usuario e não alteram a configuração geral.
@@ -740,30 +750,6 @@ export default function Cenarios() {
     }, 600)
     return () => clearTimeout(t)
   }, [escolhas, filters.ano_inicio, filters.ano_fim, escolhasCarregadas, usuarioId])
-
-  // Carrega os indicadores aplicados à simulação — sem seleção manual,
-  // todos os indicadores existentes serão exibidos automaticamente nos
-  // gráficos quando houver dados.
-  useEffect(() => {
-    if (!simObj) {
-      setIndicadores([])
-      return
-    }
-    supabase
-      .from('indicadores_aplicado')
-      .select('*, indicadores(*)')
-      .then(({ data: rows }) => {
-        if (!rows) return
-        const unique = Object.values(
-          rows.reduce((acc: any, r: any) => {
-            if (r.indicadores && !acc[r.indicadores.id_indicador])
-              acc[r.indicadores.id_indicador] = r.indicadores
-            return acc
-          }, {}),
-        )
-        setIndicadores(unique as any[])
-      })
-  }, [simObj])
 
   const filteredTipos = refData.tiposCenario.filter((tc: any) =>
     refData.cenariosFonte.some(
@@ -1171,6 +1157,7 @@ export default function Cenarios() {
 
     setLoading(true)
     setUltimaExecucao(null)
+    setSeriesIndicadores([])
     const assinaturaExecucao = assinaturaAtual
     let resData = await applyFinancialMetrics()
 
@@ -1296,6 +1283,21 @@ export default function Cenarios() {
     const ccSel: any = cenario_consumo.find((c: any) => c.id_cc === escolhas.id_cc)
     const cpSel: any = cenario_perdas.find((c: any) => c.id_cp === escolhas.id_cp)
     const fontesExec = Array.from(new Set(processedData.map((r: any) => r.id_fonte)))
+
+    // Indicadores para simulação dos modelos executados (só as fontes com dados)
+    let series: SerieIndicador[] = []
+    try {
+      const [{ data: cad, error: eCad }, dadosInd] = await Promise.all([
+        supabase.from('indicadores').select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido'),
+        carregarDadosIndicador(Array.from(modelosExec.keys())),
+      ])
+      if (eCad) throw eCad
+      series = calcularSeriesIndicadores(processedData, dadosInd, (cad as IndicadorCadastro[]) || [])
+    } catch (e: any) {
+      toast.error(`Erro ao carregar os indicadores da simulação: ${e?.message ?? e}`)
+    }
+    setSeriesIndicadores(series)
+
     setUltimaExecucao({
       assinatura: assinaturaExecucao,
       gravadaComo: null,
@@ -1323,12 +1325,15 @@ export default function Cenarios() {
       },
       serie: serieParaGravar(meses),
       modelos: Array.from(modelosExec.values()),
-      resultados: calcularIndicadores(meses, {
-        limiarAlerta,
-        limiarCrise,
-        limiarColapso,
-        taxaDesconto: simObj?.taxa_desconto,
-      }),
+      resultados: [
+        ...calcularIndicadores(meses, {
+          limiarAlerta,
+          limiarCrise,
+          limiarColapso,
+          taxaDesconto: simObj?.taxa_desconto,
+        }),
+        ...resultadosDosIndicadores(series),
+      ],
     })
 
     setData(processedData)
@@ -1345,49 +1350,23 @@ export default function Cenarios() {
   const limiarCrise = simObj?.limiar_crise ?? 0.6
   const limiarColapso = simObj?.limiar_colapso ?? 0.4
 
-  // Gráficos de indicadores extras — geram-se para TODOS os indicadores
-  // aplicados, sem depender de seleção manual.
+  // Gráficos da aba Indicadores: um por unidade de medida, uma linha por série
   const indicadoresCharts = (() => {
-    if (!ran || data.length === 0 || indicadores.length === 0) return []
-    const porUnidade: Record<string, any[]> = {}
-    indicadores.forEach((ind) => {
-      const u = ind.unidade || 'sem_unidade'
-      if (!porUnidade[u]) porUnidade[u] = []
-      porUnidade[u].push(ind)
-    })
-    return Object.entries(porUnidade).map(([unidade, inds]) => {
-      const tempos = Array.from(new Set(data.map((d: any) => d.tempo))).sort()
-      const fontes = Array.from(new Set(data.map((d: any) => d.id_fonte))) as number[]
-      const chartData = tempos.map((tempo) => {
-        const point: any = { tempo }
-        fontes.forEach((id_fonte) => {
-          const rows = data.filter((d: any) => d.tempo === tempo && d.id_fonte === id_fonte)
-          inds.forEach((ind) => {
-            const values = rows
-              .map((r: any) => r.valores_extras?.[ind.campo_extra])
-              .filter((v: any) => v != null && !isNaN(Number(v)))
-              .map(Number)
-            if (values.length > 0) {
-              const avg = values.reduce((a: number, b: number) => a + b, 0) / values.length
-              point[`${fontesMap[id_fonte] || id_fonte} – ${ind.descricao || ind.campo_extra}`] =
-                avg
-            }
-          })
-        })
-        return point
-      })
-      const linhas: string[] = []
-      fontes.forEach((id_fonte) => {
-        inds.forEach((ind) => {
-          const key = `${fontesMap[id_fonte] || id_fonte} – ${ind.descricao || ind.campo_extra}`
-          if (chartData.some((pt: any) => pt[key] != null)) linhas.push(key)
-        })
-      })
+    if (!ran || seriesIndicadores.length === 0) return []
+    const nomeSerie = (s: SerieIndicador) =>
+      `${s.indicador.descricao || `Indicador ${s.indicador.id_indicador}`}${
+        s.id_fonte !== null ? ` – ${fontesMap[s.id_fonte] || `Fonte ${s.id_fonte}`}` : ''
+      }`
+    const porUnidade: Record<string, SerieIndicador[]> = {}
+    seriesIndicadores.forEach((s) => (porUnidade[s.indicador.unidade || 'sem unidade'] ||= []).push(s))
+    return Object.entries(porUnidade).map(([unidade, lista]) => {
+      const pontos: Record<string, any> = {}
+      lista.forEach((s) => s.serie.forEach((p) => ((pontos[p.tempo] ||= { tempo: p.tempo })[nomeSerie(s)] = p.valor)))
       return {
         unidade,
-        chartData,
-        linhas,
-        titulo: inds.map((i: any) => i.descricao || i.campo_extra).join(' - '),
+        chartData: Object.values(pontos).sort((a: any, b: any) => a.tempo.localeCompare(b.tempo)),
+        linhas: lista.map(nomeSerie),
+        titulo: Array.from(new Set(lista.map((s) => s.indicador.descricao || ''))).join(' - '),
       }
     })
   })()
@@ -3028,6 +3007,74 @@ export default function Cenarios() {
 
                 {/* ── TAB: Indicadores ── */}
                 <TabsContent value="indicadores" className="space-y-6 pt-4">
+                  {seriesIndicadores.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="border rounded-lg overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead className="bg-slate-100">
+                            <tr>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-600 min-w-[200px]">
+                                Indicador
+                              </th>
+                              <th className="px-3 py-2 text-left font-semibold text-slate-600">Combinação</th>
+                              {METRICAS.map((m) => (
+                                <th key={m.valor} className="px-3 py-2 text-right font-semibold text-slate-600 whitespace-nowrap">
+                                  {m.nome}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y">
+                            {seriesIndicadores.map((s) => {
+                              const usada = metricaDe(s.indicador)
+                              return (
+                                <tr key={s.chave}>
+                                  <td className="px-3 py-2 align-top">
+                                    <span className="font-medium text-slate-700">
+                                      {s.indicador.descricao || `Indicador ${s.indicador.id_indicador}`}
+                                      {s.id_fonte !== null && ` – ${fontesMap[s.id_fonte] || `Fonte ${s.id_fonte}`}`}
+                                    </span>
+                                    {s.indicador.unidade && (
+                                      <span className="text-muted-foreground"> ({s.indicador.unidade})</span>
+                                    )}
+                                    <span className="block text-[10px] text-muted-foreground">
+                                      {s.serie.length} meses com dados
+                                      {s.id_fonte === null &&
+                                        ` · fontes: ${s.fontesComDados.map((f) => fontesMap[f] || `Fonte ${f}`).join(', ')}`}
+                                    </span>
+                                    {s.fontesSemDados.length > 0 && (
+                                      <span className="block text-[10px] text-amber-700">
+                                        sem dados: {s.fontesSemDados.map((f) => fontesMap[f] || `Fonte ${f}`).join(', ')}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 align-top text-slate-600 whitespace-nowrap">
+                                    {nomeCombinacao(s.indicador.combinacao)}
+                                  </td>
+                                  {METRICAS.map((m) => (
+                                    <td
+                                      key={m.valor}
+                                      className={`px-3 py-2 align-top text-right whitespace-nowrap ${
+                                        m.valor === usada ? 'bg-primary/10 font-semibold text-primary' : 'text-slate-700'
+                                      }`}
+                                      title={m.valor === usada ? 'Métrica usada nos resultados e na matriz de decisão' : undefined}
+                                    >
+                                      {formatarIndicador(s.metricas[m.valor])}
+                                    </td>
+                                  ))}
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Em destaque, a métrica definida no cadastro do indicador — é a usada na comparação e na matriz
+                        de decisão. Em cada mês, as fontes são combinadas conforme o cadastro, usando só as fontes que
+                        têm dados do indicador.
+                      </p>
+                    </div>
+                  )}
                   {indicadoresCharts.length > 0 ? (
                     indicadoresCharts.map(({ unidade, chartData, linhas, titulo }) => (
                       <ChartWrapper
@@ -3080,7 +3127,7 @@ export default function Cenarios() {
                     ))
                   ) : (
                     <p className="text-xs text-muted-foreground py-4 text-center">
-                      Nenhum indicador aplicado para esta simulação.
+                      Nenhum dos modelos desta simulação tem indicadores importados.
                     </p>
                   )}
                 </TabsContent>

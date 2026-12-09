@@ -26,21 +26,23 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
-import { Pencil, Trash2, Plus } from 'lucide-react'
+import { Pencil, Trash2, Plus, AlertTriangle } from 'lucide-react'
+import { COMBINACOES, METRICAS, nomeCombinacao, nomeMetrica } from '../indicadoresSimulacao'
 
+// Indicadores para simulação: são gerais (a fonte vem do modelo). Cada um
+// define como juntar as fontes no mesmo mês (combinação), como resumir o
+// período (métrica) e o sentido usado na matriz de decisão.
 type IndicadorRow = {
   id_indicador: number
   descricao: string
-  campo_extra: string
-  unidade: string
-  id_fonte: number
-  fonte_agua?: { nome_fonte: string }
+  campo_extra: string | null
+  unidade: string | null
+  metrica: string | null
+  combinacao: string | null
+  sentido: string | null
 }
 
 export function Indicadores() {
-  const [fontes, setFontes] = useState<any[]>([])
-  const [idFonteFiltro, setIdFonteFiltro] = useState<string>('todas')
-
   const [indicadores, setIndicadores] = useState<IndicadorRow[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -49,27 +51,15 @@ export function Indicadores() {
   const { toast } = useToast()
 
   useEffect(() => {
-    loadFontes()
-  }, [])
-
-  useEffect(() => {
     loadIndicadores()
-  }, [idFonteFiltro])
-
-  const loadFontes = async () => {
-    const { data } = await supabase.from('fonte_agua').select('*').order('nome_fonte')
-    if (data) setFontes(data)
-  }
+  }, [])
 
   const loadIndicadores = async () => {
     setLoading(true)
-    let query = supabase.from('indicadores').select('*, fonte_agua(nome_fonte)').order('descricao')
-
-    if (idFonteFiltro !== 'todas') {
-      query = query.eq('id_fonte', Number(idFonteFiltro))
-    }
-
-    const { data, error } = await query
+    const { data, error } = await supabase
+      .from('indicadores')
+      .select('id_indicador, descricao, campo_extra, unidade, metrica, combinacao, sentido')
+      .order('descricao')
     if (!error && data) setIndicadores(data as IndicadorRow[])
     setLoading(false)
   }
@@ -77,16 +67,21 @@ export function Indicadores() {
   const handleSave = async () => {
     if (!formData.descricao)
       return toast({ title: 'Descrição é obrigatória', variant: 'destructive' })
-    if (!formData.campo_extra)
-      return toast({ title: 'Campo extra é obrigatório', variant: 'destructive' })
-    if (!formData.id_fonte)
-      return toast({ title: 'Fonte de água é obrigatória', variant: 'destructive' })
+    if (!formData.combinacao)
+      return toast({ title: 'Escolha como combinar as fontes', variant: 'destructive' })
+    if (!formData.metrica)
+      return toast({ title: 'Escolha a métrica do período', variant: 'destructive' })
+    if (!formData.sentido)
+      return toast({ title: 'Escolha o sentido (maior ou menor é melhor)', variant: 'destructive' })
 
     const payload = {
       descricao: formData.descricao,
-      campo_extra: formData.campo_extra,
+      campo_extra: formData.campo_extra?.trim() || null,
       unidade: formData.unidade || null,
-      id_fonte: Number(formData.id_fonte),
+      combinacao: formData.combinacao,
+      metrica: formData.metrica,
+      sentido: formData.sentido,
+      id_fonte: null, // indicador geral: a fonte vem do modelo
     }
 
     try {
@@ -111,7 +106,12 @@ export function Indicadores() {
   }
 
   const handleDelete = async (id: number) => {
-    if (!confirm('Excluir este indicador?')) return
+    if (
+      !confirm(
+        'Excluir este indicador? Os arquivos e os dados importados dele em todos os modelos também serão excluídos.',
+      )
+    )
+      return
     const { error } = await supabase.from('indicadores').delete().eq('id_indicador', id)
     if (error) {
       toast({ title: 'Erro ao excluir', description: error.message, variant: 'destructive' })
@@ -125,22 +125,11 @@ export function Indicadores() {
     <div className="space-y-4">
       {/* Filtro por fonte + Novo indicador */}
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1 max-w-xs">
-          <Label className="text-xs">Filtrar por Fonte de Água</Label>
-          <Select value={idFonteFiltro} onValueChange={setIdFonteFiltro}>
-            <SelectTrigger>
-              <SelectValue placeholder="Todas as fontes" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="todas">Todas as fontes</SelectItem>
-              {fontes.map((f) => (
-                <SelectItem key={f.id_fonte} value={f.id_fonte.toString()}>
-                  {f.nome_fonte}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <p className="text-xs text-muted-foreground max-w-2xl">
+          Indicadores gerais, usados em qualquer fonte. Os arquivos com os valores mensais são associados a cada
+          modelo na Importação (botão "Indicadores"). Aqui se define como o indicador é calculado nos resultados da
+          simulação.
+        </p>
 
         <Dialog
           open={open}
@@ -154,30 +143,11 @@ export function Indicadores() {
               <Plus className="w-4 h-4 mr-2" /> Novo Indicador
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-md">
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{formData.id_indicador ? 'Editar' : 'Novo'} Indicador</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <Label>Fonte de Água</Label>
-                <Select
-                  value={formData.id_fonte ? formData.id_fonte.toString() : ''}
-                  onValueChange={(val) => setFormData({ ...formData, id_fonte: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione a fonte..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {fontes.map((f) => (
-                      <SelectItem key={f.id_fonte} value={f.id_fonte.toString()}>
-                        {f.nome_fonte}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
               <div className="space-y-2">
                 <Label>Descrição</Label>
                 <Input
@@ -188,15 +158,14 @@ export function Indicadores() {
               </div>
 
               <div className="space-y-2">
-                <Label>Campo Extra</Label>
+                <Label>Coluna padrão no CSV (opcional)</Label>
                 <Input
                   placeholder="Ex: turbidez"
                   value={formData.campo_extra || ''}
                   onChange={(e) => setFormData({ ...formData, campo_extra: e.target.value })}
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Nome da coluna no CSV de importação e chave em valores_extras (sem espaços ou
-                  acentos).
+                  Ao associar um arquivo a um modelo, a coluna com este nome já vem ligada ao indicador.
                 </p>
               </div>
 
@@ -208,6 +177,70 @@ export function Indicadores() {
                   onChange={(e) => setFormData({ ...formData, unidade: e.target.value })}
                 />
               </div>
+
+              <div className="space-y-2">
+                <Label>Combinação entre fontes (no mesmo mês)</Label>
+                <Select
+                  value={formData.combinacao || ''}
+                  onValueChange={(v) => setFormData({ ...formData, combinacao: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {COMBINACOES.map((c) => (
+                      <SelectItem key={c.valor} value={c.valor}>
+                        <span className="block">{c.nome}</span>
+                        <span className="block text-[11px] text-muted-foreground">{c.exemplo}</span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] text-muted-foreground">
+                  Como juntar, em cada mês, os valores das fontes da simulação. Entram só as fontes que têm dados do
+                  indicador.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
+                  <Label>Métrica do período</Label>
+                  <Select
+                    value={formData.metrica || ''}
+                    onValueChange={(v) => setFormData({ ...formData, metrica: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {METRICAS.map((m) => (
+                        <SelectItem key={m.valor} value={m.valor}>
+                          {m.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Sentido</Label>
+                  <Select
+                    value={formData.sentido || ''}
+                    onValueChange={(v) => setFormData({ ...formData, sentido: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Selecione..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="maior">Maior é melhor</SelectItem>
+                      <SelectItem value="menor">Menor é melhor</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground -mt-2">
+                A métrica resume a série mensal no valor usado nos resultados e na matriz de decisão; o sentido diz
+                qual valor é melhor na comparação.
+              </p>
             </div>
             <Button onClick={handleSave} className="w-full">
               Salvar
@@ -222,16 +255,18 @@ export function Indicadores() {
           <TableHeader>
             <TableRow>
               <TableHead>Descrição</TableHead>
-              <TableHead>Campo Extra</TableHead>
               <TableHead>Unidade</TableHead>
-              <TableHead>Fonte</TableHead>
+              <TableHead>Combinação entre fontes</TableHead>
+              <TableHead>Métrica</TableHead>
+              <TableHead>Sentido</TableHead>
+              <TableHead>Coluna padrão</TableHead>
               <TableHead className="w-[100px]">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-4 text-muted-foreground">
+                <TableCell colSpan={7} className="text-center py-4 text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
@@ -239,9 +274,13 @@ export function Indicadores() {
             {!loading &&
               indicadores.map((ind) => (
                 <TableRow key={ind.id_indicador}>
-                  <TableCell className="font-medium">{ind.descricao}</TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
-                    {ind.campo_extra}
+                  <TableCell className="font-medium">
+                    {ind.descricao}
+                    {(!ind.combinacao || !ind.metrica || !ind.sentido) && (
+                      <span className="mt-0.5 flex items-center gap-1 text-[11px] font-normal text-amber-700">
+                        <AlertTriangle className="w-3 h-3" /> cadastro incompleto — edite para completar
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     {ind.unidade ? (
@@ -252,7 +291,12 @@ export function Indicadores() {
                       <span className="text-slate-300">-</span>
                     )}
                   </TableCell>
-                  <TableCell>{ind.fonte_agua?.nome_fonte || `Fonte ${ind.id_fonte}`}</TableCell>
+                  <TableCell className="text-xs">{nomeCombinacao(ind.combinacao)}</TableCell>
+                  <TableCell className="text-xs">{nomeMetrica(ind.metrica)}</TableCell>
+                  <TableCell className="text-xs">
+                    {ind.sentido === 'maior' ? 'Maior é melhor' : ind.sentido === 'menor' ? 'Menor é melhor' : '—'}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{ind.campo_extra || '—'}</TableCell>
                   <TableCell>
                     <div className="flex gap-2">
                       <Button
@@ -279,7 +323,7 @@ export function Indicadores() {
               ))}
             {!loading && indicadores.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-4 text-muted-foreground">
+                <TableCell colSpan={7} className="text-center py-4 text-muted-foreground">
                   Nenhum indicador encontrado.
                 </TableCell>
               </TableRow>

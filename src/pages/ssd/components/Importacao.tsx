@@ -28,7 +28,9 @@ import {
   Check,
   X,
   Map as MapIcon,
+  Activity,
 } from 'lucide-react'
+import { IndicadoresModeloDialog } from './IndicadoresModeloDialog'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const formatData = (data: any): string => {
@@ -210,13 +212,6 @@ export function FileSelectDialog({
 }
 
 // ── Tipos ──────────────────────────────────────────────────────────────────────
-/**
- * arq_indicador: JSONB no banco.
- * Estrutura: { "<id_indicador>": "<path_arquivo>", ... }
- * Ex: { "3": "pasta/turbidez.csv", "7": "pasta/ph.csv" }
- */
-type ArqIndicadorMap = Record<string, string> // chave = id_indicador (string), valor = path
-
 type ModeloRow = {
   id_mod: number
   id_fonte: number
@@ -228,17 +223,9 @@ type ModeloRow = {
   arq_capex_estrategias: string | null
   arq_capex_perdas: string | null
   arq_opex: string | null
-  arq_indicador: ArqIndicadorMap | null // JSONB { id_indicador: path }
   modelo_mapas?: { id_mapa: number }[] // mapas associados (biblioteca de mapas)
+  modelo_indicadores?: { id: number }[] // arquivos de indicador (janela "Indicadores")
   fonte_agua?: { nome_fonte: string }
-}
-
-/** Draft de um indicador sendo montado no formulário */
-type IndicadorDraft = {
-  id_indicador: number
-  descricao: string
-  campo_extra: string // nome da coluna no CSV e chave no JSONB valores_extras
-  arq: string // path do arquivo no storage
 }
 
 type EditingModelo = {
@@ -249,8 +236,6 @@ type EditingModelo = {
   arq_capex_estrategias: string
   arq_capex_perdas: string
   arq_opex: string
-  /** Cópia editável do JSONB de indicadores, serializado como string JSON para o Input */
-  arq_indicador_raw: string
 }
 
 // ── Componente principal ───────────────────────────────────────────────────────
@@ -263,16 +248,6 @@ export function Importacao() {
   const [importing, setImporting] = useState(false)
   const [importProgress, setImportProgress] = useState(0) // 0–100
   const [importStep, setImportStep] = useState('') // label da etapa atual
-
-  // Lista completa de indicadores disponíveis (tabela indicadores)
-  const [indicadores, setIndicadores] = useState<
-    { id_indicador: number; descricao: string; campo_extra: string; id_fonte: number }[]
-  >([])
-
-  // Draft de montagem de indicadores no formulário
-  const [indicadorSelecionado, setIndicadorSelecionado] = useState('') // id_indicador selecionado no Select
-  const [indicadorArq, setIndicadorArq] = useState('') // arquivo escolhido para esse indicador
-  const [indicadoresDraft, setIndicadoresDraft] = useState<IndicadorDraft[]>([])
 
   const [refData, setRefData] = useState<any>({
     fontes: [],
@@ -310,12 +285,8 @@ export function Importacao() {
     let mounted = true
     const fetchData = async () => {
       try {
-        const [modRes, indRes, refRes] = await Promise.all([
-          supabase.from('modelos').select('*, fonte_agua(nome_fonte), modelo_mapas(id_mapa)'),
-          supabase
-            .from('indicadores')
-            .select('id_indicador, descricao, campo_extra, id_fonte')
-            .order('descricao'),
+        const [modRes, refRes] = await Promise.all([
+          supabase.from('modelos').select('*, fonte_agua(nome_fonte), modelo_mapas(id_mapa), modelo_indicadores(id)'),
           Promise.all([
             supabase.from('fonte_agua').select('*'),
             supabase.from('tipos_cenarios').select('*'),
@@ -328,7 +299,6 @@ export function Importacao() {
         ])
         if (mounted) {
           setModelos((modRes.data as ModeloRow[]) || [])
-          setIndicadores(indRes.data || [])
           setRefData({
             fontes: refRes[0].data || [],
             tiposCenario: refRes[1].data || [],
@@ -364,44 +334,9 @@ export function Importacao() {
     ),
   )
 
-  // Indicadores filtrados pela fonte selecionada e não adicionados ao draft
-  const indicadoresDisponiveis = indicadores.filter(
-    (ind) =>
-      ind.id_fonte === Number(idFonte) &&
-      !indicadoresDraft.some((d) => d.id_indicador === ind.id_indicador),
-  )
-
-  // ── Adicionar indicador ao draft ─────────────────────────────────────────────
-  const handleAdicionarIndicador = () => {
-    if (!indicadorSelecionado) return toast.error('Selecione um indicador')
-    if (!indicadorArq) return toast.error('Selecione o arquivo do indicador')
-    const ind = indicadores.find((i) => i.id_indicador.toString() === indicadorSelecionado)
-    if (!ind) return
-    setIndicadoresDraft((p) => [
-      ...p,
-      {
-        id_indicador: ind.id_indicador,
-        descricao: ind.descricao,
-        campo_extra: ind.campo_extra,
-        arq: indicadorArq,
-      },
-    ])
-    setIndicadorSelecionado('')
-    setIndicadorArq('')
-  }
-
   // ── Salvar modelo ────────────────────────────────────────────────────────────
   const handleSaveModel = async () => {
     if (!idFonte) return toast.error('Selecione uma fonte de água')
-
-    // Monta o JSONB de indicadores: { "id_indicador": "path_arquivo" }
-    const arqIndicadorJsonb: ArqIndicadorMap | null =
-      indicadoresDraft.length > 0
-        ? indicadoresDraft.reduce<ArqIndicadorMap>((acc, d) => {
-            acc[d.id_indicador.toString()] = d.arq
-            return acc
-          }, {})
-        : null
 
     // Monta array de cenários com labels legíveis: ["Tipo: Cenario", ...]
     const cenarioArray = cenariosList.map((item) => item.label)
@@ -421,7 +356,6 @@ export function Importacao() {
         arq_capex_estrategias: files.arq_capex_estrategias || null,
         arq_capex_perdas: files.arq_capex_perdas || null,
         arq_opex: files.arq_opex || null,
-        arq_indicador: arqIndicadorJsonb,
       })
       .select('*, fonte_agua(nome_fonte)')
       .single()
@@ -433,7 +367,6 @@ export function Importacao() {
     setIdFonte('')
     setCenariosList([])
     setEstrategiasList([])
-    setIndicadoresDraft([])
     setFiles({
       arq_mod: '',
       arq_perdas: '',
@@ -454,8 +387,6 @@ export function Importacao() {
       arq_capex_estrategias: m.arq_capex_estrategias || '',
       arq_capex_perdas: m.arq_capex_perdas || '',
       arq_opex: m.arq_opex || '',
-      // Exibe o JSONB serializado para edição direta
-      arq_indicador_raw: m.arq_indicador ? JSON.stringify(m.arq_indicador, null, 2) : '',
     })
   }
 
@@ -540,24 +471,10 @@ export function Importacao() {
   const saveEdit = async () => {
     if (!editingModelo) return
     setSavingEdit(true)
-    const { id_mod, arq_indicador_raw, ...strFields } = editingModelo
-
-    // Parse do JSONB editado manualmente
-    let arq_indicador: ArqIndicadorMap | null = null
-    if (arq_indicador_raw.trim()) {
-      try {
-        arq_indicador = JSON.parse(arq_indicador_raw)
-      } catch {
-        toast.error('JSON de indicadores inválido. Corrija antes de salvar.')
-        setSavingEdit(false)
-        return
-      }
-    }
-
-    const mapped = {
-      ...Object.fromEntries(Object.entries(strFields).map(([k, v]) => [k, v === '' ? null : v])),
-      arq_indicador,
-    }
+    const { id_mod, ...strFields } = editingModelo
+    const mapped = Object.fromEntries(
+      Object.entries(strFields).map(([k, v]) => [k, v === '' ? null : v]),
+    ) as Partial<Record<keyof typeof strFields, string | null>>
 
     const { error } = await supabase.from('modelos').update(mapped).eq('id_mod', id_mod)
     if (error) {
@@ -621,133 +538,6 @@ export function Importacao() {
       .filter((d) => d.tempo)
   }
 
-  /**
-   * Lê o CSV do indicador (colunas: tempo + campo_extra) e faz upsert do
-   * campo_extra em dados_simulacao.valores_extras (JSONB) para cada tempo.
-   *
-   * Exemplo: campo_extra = "turbidez", CSV tem colunas "tempo" e "turbidez".
-   * Resultado em dados_simulacao: valores_extras = { "turbidez": 12.5, ... }
-   */
-  const importarIndicador = async (
-    arqPath: string,
-    campoExtra: string,
-    id_mod: number,
-    id_fonte: number,
-    id_s: number,
-  ): Promise<{ ok: boolean; count: number; errorMsg?: string }> => {
-    // ── 1. Normaliza path ──────────────────────────────────────────────────────
-    const cleanPath = arqPath.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, '')
-
-    // ── 2. Download ────────────────────────────────────────────────────────────
-    const { data: fileData, error: dlError } = await supabase.storage
-      .from('dados_brutos')
-      .download(cleanPath)
-
-    if (dlError || !fileData) {
-      return {
-        ok: false,
-        count: 0,
-        errorMsg: `Download falhou (${cleanPath}): ${dlError?.message ?? 'não encontrado'}`,
-      }
-    }
-
-    // ── 3. Parse CSV ───────────────────────────────────────────────────────────
-    const text = await fileData.text()
-    if (!text.trim()) return { ok: false, count: 0, errorMsg: 'Arquivo vazio' }
-
-    const firstLine = text.split('\n')[0].replace(/^\uFEFF/, '')
-    const countSemi = (firstLine.match(/;/g) || []).length
-    const countComma = (firstLine.match(/,/g) || []).length
-    const sep = countSemi >= countComma ? ';' : ','
-
-    const lines = text.split('\n').filter((l) => l.trim())
-    if (lines.length < 2) return { ok: false, count: 0, errorMsg: 'CSV sem dados' }
-
-    const headers = lines[0]
-      .replace(/^\uFEFF/, '')
-      .split(sep)
-      .map((h) =>
-        h
-          .trim()
-          .replace(/^["'\r]+|["'\r]+$/g, '')
-          .toLowerCase(),
-      )
-
-    // Localiza coluna de tempo e coluna do campo_extra
-    const tIdx = headers.findIndex((h) => h === 'tempo' || h.includes('tempo'))
-    const vIdx = headers.findIndex((h) => h === campoExtra.toLowerCase())
-
-    if (tIdx < 0)
-      return {
-        ok: false,
-        count: 0,
-        errorMsg: `Coluna "tempo" não encontrada. Headers: [${headers.join(', ')}]`,
-      }
-    if (vIdx < 0)
-      return {
-        ok: false,
-        count: 0,
-        errorMsg: `Coluna "${campoExtra}" não encontrada. Headers: [${headers.join(', ')}]`,
-      }
-
-    // Mapeia tempo → valor do campo_extra
-    const valoresPorTempo: Record<string, number | null> = {}
-    for (const line of lines.slice(1)) {
-      if (!line.trim()) continue
-      const vals = line.split(sep).map((v) => v.trim().replace(/^["'\r]+|["'\r]+$/g, ''))
-      const tempo = (vals[tIdx] || '').replace(/-/g, '/')
-      valoresPorTempo[tempo] = lerNumero(vals[vIdx])
-    }
-
-    const tempos = Object.keys(valoresPorTempo)
-    if (tempos.length === 0) return { ok: false, count: 0, errorMsg: 'Nenhum dado de tempo válido' }
-
-    // ── 4. Busca os registros existentes em dados_simulacao para esses tempos ──
-    const { data: existentes, error: selErr } = await supabase
-      .from('dados_simulacao')
-      .select('id_ds, tempo, valores_extras')
-      .eq('id_s', id_s)
-      .eq('id_mod', id_mod)
-      .eq('id_fonte', id_fonte)
-      .in('tempo', tempos)
-
-    if (selErr) {
-      return { ok: false, count: 0, errorMsg: `Erro ao buscar dados_simulacao: ${selErr.message}` }
-    }
-
-    if (!existentes || existentes.length === 0) {
-      return {
-        ok: false,
-        count: 0,
-        errorMsg:
-          'Nenhum registro encontrado em dados_simulacao para esses tempos. Importe os dados principais primeiro.',
-      }
-    }
-
-    // ── 5. Atualiza valores_extras (merge JSONB) ───────────────────────────────
-    const updates = existentes.map((row: any) => ({
-      id_ds: row.id_ds,
-      valores_extras: {
-        ...(row.valores_extras ?? {}),
-        [campoExtra]: valoresPorTempo[row.tempo] ?? null,
-      },
-    }))
-
-    let erros = 0
-    let errorMsg = ''
-    for (let i = 0; i < updates.length; i += 500) {
-      const lote = updates.slice(i, i + 500)
-      const { error } = await supabase.from('dados_simulacao').upsert(lote, { onConflict: 'id_ds' })
-      if (error) {
-        console.error(`[importarIndicador "${campoExtra}"] upsert valores_extras lote ${i}:`, error)
-        errorMsg = error.message
-        erros++
-      }
-    }
-
-    return erros === 0 ? { ok: true, count: updates.length } : { ok: false, count: 0, errorMsg }
-  }
-
   // ── Importar dados ───────────────────────────────────────────────────────────
   const handleImport = async () => {
     const selectedIds = Object.keys(selectedModels)
@@ -755,13 +545,9 @@ export function Importacao() {
       .map(Number)
     if (selectedIds.length === 0) return toast.error('Selecione ao menos um modelo')
 
-    // Calcula o total de etapas para progresso:
-    // por modelo: 1 (leitura CSVs) + 1 (upsert dados) + N indicadores
-    const totalEtapas = selectedIds.reduce((acc, id_mod) => {
-      const mod = modelos.find((m) => m.id_mod === id_mod)
-      const nInd = mod?.arq_indicador ? Object.keys(mod.arq_indicador).length : 0
-      return acc + 2 + nInd
-    }, 0)
+    // Total de etapas para o progresso: por modelo, leitura dos CSVs + gravação.
+    // Os indicadores são importados à parte, na janela "Indicadores" do modelo.
+    const totalEtapas = selectedIds.length * 2
     let etapaAtual = 0
 
     const avancar = (step: string) => {
@@ -833,57 +619,7 @@ export function Importacao() {
         // passam a avisar que o modelo foi reimportado.
         await supabase.from('modelos').update({ importado_em: new Date().toISOString() }).eq('id_mod', mod.id_mod)
 
-        // ── Etapas 3+: Indicadores ─────────────────────────────────────────
-        const arqIndMap = mod.arq_indicador // { "id_indicador": "path" } | null
-        if (arqIndMap && typeof arqIndMap === 'object' && Object.keys(arqIndMap).length > 0) {
-          const pares = Object.entries(arqIndMap)
-          let totalIndicadores = 0
-          let errosIndicadores = 0
-
-          for (const [idIndStr, arqPath] of pares) {
-            const idInd = Number(idIndStr)
-            const indMeta = indicadores.find((x) => x.id_indicador === idInd)
-            const campoExtra = indMeta?.campo_extra ?? ''
-            const indNome = indMeta?.descricao ?? `id=${idIndStr}`
-
-            if (!campoExtra) {
-              errosIndicadores++
-              avancar(`Indicador "${indNome}" sem campo_extra — pulando`)
-              toast.error(`Indicador "${indNome}" não tem campo_extra definido`, { duration: 8000 })
-              continue
-            }
-
-            avancar(`Indicador: ${indNome}`)
-            setImportStatus((prev) => ({
-              ...prev,
-              [id_mod]: `Importando indicador "${indNome}" (${campoExtra})...`,
-            }))
-
-            const { ok, count, errorMsg } = await importarIndicador(
-              arqPath,
-              campoExtra,
-              mod.id_mod,
-              mod.id_fonte,
-              id_s,
-            )
-
-            if (!ok) {
-              errosIndicadores++
-              const msgCompleta = `Indicador "${indNome}" (${campoExtra}): ${errorMsg ?? 'erro desconhecido'}`
-              toast.error(msgCompleta, { duration: 10000 })
-            } else {
-              totalIndicadores += count
-            }
-          }
-
-          const resumo =
-            errosIndicadores > 0
-              ? `Concluído c/ erros (${rows.length} dados, ${errosIndicadores}/${pares.length} indicadores falharam)`
-              : `Concluído (${rows.length} dados + ${totalIndicadores} valores_extras em ${pares.length} indicador(es))`
-          setImportStatus((prev) => ({ ...prev, [id_mod]: resumo }))
-        } else {
-          setImportStatus((prev) => ({ ...prev, [id_mod]: `Concluído (${rows.length} dados)` }))
-        }
+        setImportStatus((prev) => ({ ...prev, [id_mod]: `Concluído (${rows.length} dados)` }))
       } catch (err: any) {
         console.error('Erro importação:', err)
         setImportStatus((prev) => ({
@@ -903,9 +639,20 @@ export function Importacao() {
     }, 2000)
   }
 
-  // ── Colunas de arquivo simples na tabela (sem arq_indicador) ─────────────────
+  // ── Indicadores de um modelo (janela "Indicadores") ─────────────────────────
+  const [indicadoresModelo, setIndicadoresModelo] = useState<{ id_mod: number; titulo: string } | null>(null)
+  const contarIndicadores = (id_mod: number, quantidade: number) =>
+    setModelos((prev) =>
+      prev.map((m) =>
+        m.id_mod === id_mod && (m.modelo_indicadores?.length ?? 0) !== quantidade
+          ? { ...m, modelo_indicadores: Array.from({ length: quantidade }, (_, i) => ({ id: i })) }
+          : m,
+      ),
+    )
+
+  // ── Colunas de arquivo simples na tabela ─────────────────────────────────────
   const FILE_COLS: {
-    key: keyof Omit<EditingModelo, 'id_mod' | 'arq_indicador_raw'>
+    key: keyof Omit<EditingModelo, 'id_mod'>
     label: string
   }[] = [
     { key: 'arq_mod', label: 'Modelo' },
@@ -923,7 +670,7 @@ export function Importacao() {
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">
-            Configuração de cenários, estratégias e indicadores para as fontes de água
+            Configuração de cenários e estratégias para as fontes de água
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -939,7 +686,6 @@ export function Importacao() {
                 setIdAcao('')
                 setCenariosList([])
                 setEstrategiasList([])
-                setIndicadoresDraft([])
               }}
             >
               <SelectTrigger>
@@ -955,7 +701,7 @@ export function Importacao() {
             </Select>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Cenários */}
             <div className="border p-4 rounded-lg bg-slate-50 space-y-3">
               <h3 className="font-semibold text-sm">Montagem de Cenários</h3>
@@ -1089,84 +835,6 @@ export function Importacao() {
               </ul>
             </div>
 
-            {/* Indicadores */}
-            <div className="border p-4 rounded-lg bg-slate-50 space-y-3">
-              <h3 className="font-semibold text-sm">Montagem de Indicadores</h3>
-              {/* Select do indicador */}
-              <Select value={indicadorSelecionado} onValueChange={setIndicadorSelecionado}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione o indicador..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {indicadoresDisponiveis.map((ind) => (
-                    <SelectItem key={ind.id_indicador} value={ind.id_indicador.toString()}>
-                      {ind.descricao}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* FileSelectDialog para o arquivo deste indicador */}
-              {indicadorSelecionado && (
-                <FileSelectDialog
-                  label="Arquivo do indicador"
-                  value={indicadorArq}
-                  onChange={setIndicadorArq}
-                />
-              )}
-
-              <Button
-                className="w-full"
-                size="sm"
-                disabled={!indicadorSelecionado || !indicadorArq}
-                onClick={handleAdicionarIndicador}
-              >
-                Adicionar Indicador
-              </Button>
-
-              {/* Preview do JSONB que será gravado */}
-              {indicadoresDraft.length > 0 && (
-                <div className="bg-slate-100 border rounded p-2 text-[10px] font-mono text-slate-500 break-all">
-                  {JSON.stringify(
-                    indicadoresDraft.reduce<Record<string, string>>((acc, d) => {
-                      acc[d.id_indicador.toString()] = d.arq
-                      return acc
-                    }, {}),
-                    null,
-                    2,
-                  )}
-                </div>
-              )}
-
-              {/* Lista dos indicadores adicionados */}
-              <ul className="space-y-1.5">
-                {indicadoresDraft.map((d) => (
-                  <li
-                    key={d.id_indicador}
-                    className="bg-white border rounded px-2 py-1.5 text-xs space-y-0.5"
-                  >
-                    <div className="flex justify-between items-start gap-1">
-                      <span className="font-medium text-slate-700 leading-tight">
-                        {d.descricao}
-                      </span>
-                      <button
-                        onClick={() =>
-                          setIndicadoresDraft((p) =>
-                            p.filter((x) => x.id_indicador !== d.id_indicador),
-                          )
-                        }
-                        className="text-destructive hover:text-red-700 shrink-0 mt-0.5"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-400 truncate" title={d.arq}>
-                      {d.arq.split('/').pop()}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
           </div>
         </CardContent>
       </Card>
@@ -1244,10 +912,8 @@ export function Importacao() {
                 <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                   Mapas
                 </th>
-                {/* Coluna especial: indicadores JSONB */}
                 <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                   Indicadores
-                  <span className="font-normal text-slate-400 ml-1">(JSONB)</span>
                 </th>
                 <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                   Status
@@ -1368,42 +1034,26 @@ export function Importacao() {
                       </button>
                     </td>
 
-                    {/* Indicadores JSONB */}
-                    <td className="px-2 py-2 max-w-[220px]">
-                      {isEditing ? (
-                        /* Edição manual do JSON inteiro */
-                        <textarea
-                          className="w-full min-w-[180px] h-20 text-[10px] font-mono border rounded px-1.5 py-1 resize-y focus:outline-none focus:ring-1 focus:ring-primary"
-                          value={editingModelo.arq_indicador_raw}
-                          placeholder='{"3": "pasta/arq.csv"}'
-                          onChange={(e) =>
-                            setEditingModelo((p) =>
-                              p ? { ...p, arq_indicador_raw: e.target.value } : null,
-                            )
-                          }
-                        />
-                      ) : m.arq_indicador && Object.keys(m.arq_indicador).length > 0 ? (
-                        <div className="space-y-0.5">
-                          {Object.entries(m.arq_indicador).map(([idInd, arq]) => {
-                            const ind = indicadores.find((i) => i.id_indicador.toString() === idInd)
-                            return (
-                              <div key={idInd} className="text-[10px] leading-tight">
-                                <span className="font-semibold text-slate-600">
-                                  {ind?.descricao ?? `Ind. ${idInd}`}
-                                </span>
-                                <span
-                                  className="block font-mono text-slate-400 truncate"
-                                  title={arq}
-                                >
-                                  {arq.split('/').pop()}
-                                </span>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      ) : (
-                        <span className="text-slate-300 text-[10px]">—</span>
-                      )}
+                    {/* Indicadores — editados na janela "Indicadores" */}
+                    <td className="px-2 py-2 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setIndicadoresModelo({
+                            id_mod: m.id_mod,
+                            titulo: `${formatData(m.fonte_agua?.nome_fonte) || `Fonte ${m.id_fonte}`} (modelo ${m.id_mod})`,
+                          })
+                        }
+                        title="Incluir, importar ou remover os arquivos de indicador deste modelo"
+                        className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] hover:bg-slate-100"
+                      >
+                        <Activity className="w-3 h-3 text-primary" />
+                        {m.modelo_indicadores && m.modelo_indicadores.length > 0 ? (
+                          `${m.modelo_indicadores.length} ${m.modelo_indicadores.length === 1 ? 'indicador' : 'indicadores'}`
+                        ) : (
+                          <span className="text-slate-400">Incluir</span>
+                        )}
+                      </button>
                     </td>
 
                     {/* Status */}
@@ -1472,6 +1122,13 @@ export function Importacao() {
           </table>
         </div>
       </div>
+
+      {/* ── Janela: indicadores de um modelo ── */}
+      <IndicadoresModeloDialog
+        modelo={indicadoresModelo}
+        onClose={() => setIndicadoresModelo(null)}
+        onAlterado={contarIndicadores}
+      />
 
       {/* ── Janela: mapas associados a um modelo ── */}
       <Dialog open={!!mapasEdit} onOpenChange={(o) => !o && setMapasEdit(null)}>
