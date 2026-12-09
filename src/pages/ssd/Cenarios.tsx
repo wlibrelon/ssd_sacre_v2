@@ -1800,54 +1800,93 @@ export default function Cenarios() {
                       ) : (
                         <>
                           <p className="text-[11px] text-muted-foreground">
-                            Clique numa combinação para preenchê-la de uma vez, ou monte abaixo item por item.
+                            Clique numa linha para preencher a combinação de uma vez, ou monte abaixo item por item.
                           </p>
-                          <div className="space-y-1.5">
-                            {combinacoesDisponiveis.map((m) => {
-                              const naLista = combinacaoNaMinhaLista(m.cenario, m.estrategia)
-                              const ativa =
-                                conjunto(m.cenario) === conjunto(draftCenarios) &&
-                                conjunto(m.estrategia) === conjunto(draftEstrategias)
-                              return (
-                                <button
-                                  key={m.id_mod}
-                                  type="button"
-                                  onClick={() => {
-                                    setDraftCenarios([...m.cenario])
-                                    setDraftEstrategias([...m.estrategia])
-                                    setIdTc('')
-                                    setIdC('')
-                                    setIdAcao('')
-                                  }}
-                                  className={`w-full text-left rounded-md border px-2 py-1.5 hover:bg-slate-50 ${
-                                    ativa ? 'border-primary bg-primary/5' : ''
-                                  }`}
-                                >
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {m.cenario.map((c) => (
-                                      <span
-                                        key={c}
-                                        className="bg-blue-50 border border-blue-200 text-blue-700 rounded px-1.5 py-0.5 text-[11px]"
-                                      >
-                                        {c}
-                                      </span>
-                                    ))}
-                                    {m.estrategia.map((e) => (
-                                      <span
-                                        key={e}
-                                        className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded px-1.5 py-0.5 text-[11px]"
-                                      >
-                                        {e}
-                                      </span>
-                                    ))}
-                                    {naLista && (
-                                      <span className="ml-1 text-[10px] text-muted-foreground">(já está na sua lista)</span>
-                                    )}
-                                  </div>
-                                </button>
+                          {(() => {
+                            const foraDaLista = combinacoesDisponiveis.filter(
+                              (m) => !combinacaoNaMinhaLista(m.cenario, m.estrategia),
+                            )
+                            const naLista = combinacoesDisponiveis.filter((m) =>
+                              combinacaoNaMinhaLista(m.cenario, m.estrategia),
+                            )
+                            const chips = (lista: string[], cor: string) => (
+                              <div className="flex flex-wrap gap-1">
+                                {lista.map((t) => (
+                                  <span key={t} className={`rounded border px-1.5 py-0.5 text-[11px] ${cor}`}>
+                                    {t}
+                                  </span>
+                                ))}
+                              </div>
+                            )
+                            const tabela = (grupo: typeof combinacoesDisponiveis, vazio: string) =>
+                              grupo.length === 0 ? (
+                                <p className="px-1 py-2 text-xs text-muted-foreground">{vazio}</p>
+                              ) : (
+                                <div className="overflow-hidden rounded-md border">
+                                  <table className="w-full text-xs">
+                                    <thead className="bg-slate-100">
+                                      <tr>
+                                        <th className="px-3 py-2 text-left font-semibold text-slate-600">Cenários</th>
+                                        <th className="px-3 py-2 text-left font-semibold text-slate-600">
+                                          Estratégias
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y">
+                                      {grupo.map((m) => {
+                                        const ativa =
+                                          conjunto(m.cenario) === conjunto(draftCenarios) &&
+                                          conjunto(m.estrategia) === conjunto(draftEstrategias)
+                                        return (
+                                          <tr
+                                            key={m.id_mod}
+                                            onClick={() => {
+                                              setDraftCenarios([...m.cenario])
+                                              setDraftEstrategias([...m.estrategia])
+                                              setIdTc('')
+                                              setIdC('')
+                                              setIdAcao('')
+                                            }}
+                                            title="Preencher esta combinação"
+                                            className={`cursor-pointer align-top hover:bg-slate-50 ${
+                                              ativa ? 'bg-primary/5 outline outline-1 outline-primary' : ''
+                                            }`}
+                                          >
+                                            <td className="px-3 py-2">
+                                              {chips(m.cenario, 'bg-blue-50 border-blue-200 text-blue-700')}
+                                            </td>
+                                            <td className="px-3 py-2">
+                                              {chips(m.estrategia, 'bg-emerald-50 border-emerald-200 text-emerald-700')}
+                                            </td>
+                                          </tr>
+                                        )
+                                      })}
+                                    </tbody>
+                                  </table>
+                                </div>
                               )
-                            })}
-                          </div>
+                            return (
+                              // key: ao trocar de fonte, volta ao estado inicial (1º aberto, 2º fechado)
+                              <Accordion key={idFonte} type="multiple" defaultValue={['fora-da-lista']} className="w-full">
+                                <AccordionItem value="fora-da-lista">
+                                  <AccordionTrigger className="py-2 text-xs font-semibold hover:no-underline">
+                                    Ainda não estão na sua lista ({foraDaLista.length})
+                                  </AccordionTrigger>
+                                  <AccordionContent>
+                                    {tabela(foraDaLista, 'Todas as combinações com dados já estão na sua lista.')}
+                                  </AccordionContent>
+                                </AccordionItem>
+                                <AccordionItem value="na-lista" className="border-b-0">
+                                  <AccordionTrigger className="py-2 text-xs font-semibold hover:no-underline">
+                                    Já estão na sua lista ({naLista.length})
+                                  </AccordionTrigger>
+                                  <AccordionContent>
+                                    {tabela(naLista, 'Nenhuma destas combinações está na sua lista.')}
+                                  </AccordionContent>
+                                </AccordionItem>
+                              </Accordion>
+                            )
+                          })()}
                         </>
                       )}
                       {!carregandoModelosFonte && modelosFonte.length > modelosComDados.length && (
