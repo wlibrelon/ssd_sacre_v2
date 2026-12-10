@@ -28,6 +28,7 @@ import {
   metricaDe,
   nomeCombinacao,
   resultadosDosIndicadores,
+  unidadeDaMetrica,
   type IndicadorCadastro,
   type SerieIndicador,
 } from './indicadoresSimulacao'
@@ -1288,7 +1289,7 @@ export default function Cenarios() {
     let series: SerieIndicador[] = []
     try {
       const [{ data: cad, error: eCad }, dadosInd] = await Promise.all([
-        supabase.from('indicadores').select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido'),
+        supabase.from('indicadores').select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido, limite, limite_lado'),
         carregarDadosIndicador(Array.from(modelosExec.keys())),
       ])
       if (eCad) throw eCad
@@ -3042,6 +3043,12 @@ export default function Cenarios() {
                                       {s.id_fonte === null &&
                                         ` · fontes: ${s.fontesComDados.map((f) => fontesMap[f] || `Fonte ${f}`).join(', ')}`}
                                     </span>
+                                    {s.indicador.limite !== null && s.indicador.limite !== undefined && (
+                                      <span className="block text-[10px] text-muted-foreground">
+                                        limite: {s.indicador.limite_lado === 'abaixo' ? 'abaixo de' : 'acima de'}{' '}
+                                        {formatarIndicador(Number(s.indicador.limite), s.indicador.unidade)}
+                                      </span>
+                                    )}
                                     {s.fontesSemDados.length > 0 && (
                                       <span className="block text-[10px] text-amber-700">
                                         sem dados: {s.fontesSemDados.map((f) => fontesMap[f] || `Fonte ${f}`).join(', ')}
@@ -3059,7 +3066,12 @@ export default function Cenarios() {
                                       }`}
                                       title={m.valor === usada ? 'Métrica usada nos resultados e na matriz de decisão' : undefined}
                                     >
-                                      {formatarIndicador(s.metricas[m.valor])}
+                                      {formatarIndicador(
+                                        s.metricas[m.valor],
+                                        m.valor === 'taxa_anual' || m.valor === 'meses_limite'
+                                          ? unidadeDaMetrica(s.indicador, m.valor)
+                                          : null,
+                                      )}
                                     </td>
                                   ))}
                                 </tr>

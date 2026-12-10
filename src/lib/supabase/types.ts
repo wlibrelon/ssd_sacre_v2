@@ -839,6 +839,8 @@ export type Database = {
           metrica: string | null
           combinacao: string | null
           sentido: string | null
+          limite: number | null
+          limite_lado: string | null
         }
         Insert: {
           campo_extra?: string | null
@@ -849,6 +851,8 @@ export type Database = {
           metrica?: string | null
           combinacao?: string | null
           sentido?: string | null
+          limite?: number | null
+          limite_lado?: string | null
         }
         Update: {
           campo_extra?: string | null
@@ -859,6 +863,8 @@ export type Database = {
           metrica?: string | null
           combinacao?: string | null
           sentido?: string | null
+          limite?: number | null
+          limite_lado?: string | null
         }
         Relationships: [
           {

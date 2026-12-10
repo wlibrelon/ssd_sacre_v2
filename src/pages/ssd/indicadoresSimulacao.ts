@@ -13,7 +13,19 @@
 import { supabase } from '@/lib/supabase/client'
 import type { ResultadoIndicador } from './resultadosSimulacao'
 
-export type Metrica = 'minimo' | 'media' | 'mediana' | 'maximo' | 'inicial' | 'final' | 'soma'
+export type Metrica =
+  | 'minimo'
+  | 'media'
+  | 'mediana'
+  | 'maximo'
+  | 'inicial'
+  | 'final'
+  | 'soma'
+  | 'variacao'
+  | 'taxa_anual'
+  | 'meses_limite'
+/** Lado em que o limite de referência é ultrapassado */
+export type LadoLimite = 'acima' | 'abaixo'
 export type Combinacao = 'soma' | 'media' | 'media_ponderada' | 'maximo' | 'minimo' | 'por_fonte'
 export type Sentido = 'maior' | 'menor'
 
@@ -25,6 +37,8 @@ export type IndicadorCadastro = {
   metrica: Metrica | null
   combinacao: Combinacao | null
   sentido: Sentido | null
+  limite: number | null
+  limite_lado: LadoLimite | null
 }
 
 export const METRICAS: { valor: Metrica; nome: string }[] = [
@@ -35,7 +49,26 @@ export const METRICAS: { valor: Metrica; nome: string }[] = [
   { valor: 'inicial', nome: 'Valor inicial' },
   { valor: 'final', nome: 'Valor final' },
   { valor: 'soma', nome: 'Soma' },
+  { valor: 'variacao', nome: 'Variação no período' },
+  { valor: 'taxa_anual', nome: 'Taxa anual' },
+  { valor: 'meses_limite', nome: 'Meses além do limite' },
 ]
+
+/** Explicação curta de cada métrica (cadastro) */
+export const AJUDA_METRICA: Partial<Record<Metrica, string>> = {
+  variacao: 'valor final − valor inicial',
+  taxa_anual: 'variação ÷ anos entre o primeiro e o último mês',
+  meses_limite: 'meses em que o valor ultrapassa o limite de referência (exige limite)',
+}
+
+/** Sentido usado na comparação: "meses além do limite" é sempre menor-melhor;
+ * as demais métricas seguem o sentido do indicador. */
+export const sentidoDaMetrica = (i: IndicadorCadastro, metrica: string): Sentido =>
+  metrica === 'meses_limite' ? 'menor' : i.sentido || 'menor'
+
+/** Unidade do valor de uma métrica */
+export const unidadeDaMetrica = (i: IndicadorCadastro, metrica: string): string | null =>
+  metrica === 'meses_limite' ? 'meses' : metrica === 'taxa_anual' ? (i.unidade ? `${i.unidade}/ano` : 'por ano') : i.unidade
 
 export const COMBINACOES: { valor: Combinacao; nome: string; exemplo: string }[] = [
   { valor: 'soma', nome: 'Soma', exemplo: 'quantidades que se somam, como carga de poluente (kg)' },
@@ -60,7 +93,7 @@ export const nomeCombinacao = (c: string | null | undefined) => COMBINACOES.find
 /** Valores usados quando o cadastro ainda não foi completado (indicadores antigos). */
 export const metricaDe = (i: IndicadorCadastro): Metrica => i.metrica || 'media'
 export const combinacaoDe = (i: IndicadorCadastro): Combinacao => i.combinacao || 'media'
-export const sentidoDe = (i: IndicadorCadastro): Sentido => i.sentido || 'menor'
+export const sentidoDe = (i: IndicadorCadastro): Sentido => sentidoDaMetrica(i, metricaDe(i))
 
 /** Chave da série: "ind_<id>" ou, por fonte, "ind_<id>_f<id_fonte>". */
 export const chaveIndicador = (idIndicador: number, idFonte: number | null) =>
@@ -81,11 +114,28 @@ export function lerChave(chave: string): { base: string; id_indicador: number; i
 /** Normaliza o tempo do CSV do mesmo jeito da importação principal (AAAA/MM). */
 export const normalizarTempo = (t: string) => (t || '').trim().replace(/^["']+|["']+$/g, '').replace(/-/g, '/')
 
-export function calcularMetricas(valores: number[]): Record<Metrica, number | null> {
+/** Mês como número contínuo (ano × 12 + mês) a partir de "AAAA/MM…" */
+const mesContinuo = (tempo: string) => {
+  const m = /^(\d{4})\D(\d{1,2})/.exec(tempo || '')
+  return m ? Number(m[1]) * 12 + Number(m[2]) - 1 : null
+}
+
+export function calcularMetricas(
+  serie: { tempo: string; valor: number }[],
+  limite?: { valor: number | null; lado: LadoLimite | null },
+): Record<Metrica, number | null> {
+  const valores = serie.map((p) => p.valor)
   const n = valores.length
-  if (n === 0) return { minimo: null, media: null, mediana: null, maximo: null, inicial: null, final: null, soma: null }
+  const vazio = Object.fromEntries(METRICAS.map((m) => [m.valor, null])) as Record<Metrica, number | null>
+  if (n === 0) return vazio
   const ord = [...valores].sort((a, b) => a - b)
   const soma = valores.reduce((s, v) => s + v, 0)
+  const variacao = valores[n - 1] - valores[0]
+  // Anos entre o primeiro e o último mês com dado (pelo tempo; senão, pela contagem)
+  const a = mesContinuo(serie[0].tempo)
+  const b = mesContinuo(serie[n - 1].tempo)
+  const meses = a !== null && b !== null ? b - a : n - 1
+  const temLimite = limite && limite.valor !== null && limite.valor !== undefined && Number.isFinite(Number(limite.valor))
   return {
     minimo: ord[0],
     media: soma / n,
@@ -94,6 +144,11 @@ export function calcularMetricas(valores: number[]): Record<Metrica, number | nu
     inicial: valores[0],
     final: valores[n - 1],
     soma,
+    variacao,
+    taxa_anual: meses > 0 ? variacao / (meses / 12) : null,
+    meses_limite: temLimite
+      ? valores.filter((v) => (limite!.lado === 'abaixo' ? v < Number(limite!.valor) : v > Number(limite!.valor))).length
+      : null,
   }
 }
 
@@ -182,7 +237,7 @@ export function calcularSeriesIndicadores(
         indicador: ind,
         id_fonte,
         serie,
-        metricas: calcularMetricas(serie.map((p) => p.valor)),
+        metricas: calcularMetricas(serie, { valor: ind.limite, lado: ind.limite_lado }),
         fontesComDados: id_fonte === null ? fontesComDados : [id_fonte],
         fontesSemDados: id_fonte === null ? fontesSemDados : [],
       })

@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { Pencil, Trash2, Plus, AlertTriangle } from 'lucide-react'
-import { COMBINACOES, METRICAS, nomeCombinacao, nomeMetrica } from '../indicadoresSimulacao'
+import { AJUDA_METRICA, COMBINACOES, METRICAS, nomeCombinacao, nomeMetrica } from '../indicadoresSimulacao'
 
 // Indicadores para simulação: são gerais (a fonte vem do modelo). Cada um
 // define como juntar as fontes no mesmo mês (combinação), como resumir o
@@ -40,6 +40,8 @@ type IndicadorRow = {
   metrica: string | null
   combinacao: string | null
   sentido: string | null
+  limite: number | null
+  limite_lado: string | null
 }
 
 export function Indicadores() {
@@ -58,7 +60,7 @@ export function Indicadores() {
     setLoading(true)
     const { data, error } = await supabase
       .from('indicadores')
-      .select('id_indicador, descricao, campo_extra, unidade, metrica, combinacao, sentido')
+      .select('id_indicador, descricao, campo_extra, unidade, metrica, combinacao, sentido, limite, limite_lado')
       .order('descricao')
     if (!error && data) setIndicadores(data as IndicadorRow[])
     setLoading(false)
@@ -74,6 +76,13 @@ export function Indicadores() {
     if (!formData.sentido)
       return toast({ title: 'Escolha o sentido (maior ou menor é melhor)', variant: 'destructive' })
 
+    const temLimite = formData.limite !== undefined && formData.limite !== null && String(formData.limite).trim() !== ''
+    const limite = temLimite ? Number(String(formData.limite).replace(',', '.')) : null
+    if (temLimite && !Number.isFinite(limite))
+      return toast({ title: 'O limite de referência deve ser um número', variant: 'destructive' })
+    if (formData.metrica === 'meses_limite' && !temLimite)
+      return toast({ title: 'A métrica "Meses além do limite" exige um limite de referência', variant: 'destructive' })
+
     const payload = {
       descricao: formData.descricao,
       campo_extra: formData.campo_extra?.trim() || null,
@@ -81,6 +90,8 @@ export function Indicadores() {
       combinacao: formData.combinacao,
       metrica: formData.metrica,
       sentido: formData.sentido,
+      limite,
+      limite_lado: temLimite ? formData.limite_lado || 'acima' : null,
       id_fonte: null, // indicador geral: a fonte vem do modelo
     }
 
@@ -215,7 +226,10 @@ export function Indicadores() {
                     <SelectContent>
                       {METRICAS.map((m) => (
                         <SelectItem key={m.valor} value={m.valor}>
-                          {m.nome}
+                          <span className="block">{m.nome}</span>
+                          {AJUDA_METRICA[m.valor] && (
+                            <span className="block text-[11px] text-muted-foreground">{AJUDA_METRICA[m.valor]}</span>
+                          )}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -239,8 +253,37 @@ export function Indicadores() {
               </div>
               <p className="text-[11px] text-muted-foreground -mt-2">
                 A métrica resume a série mensal no valor usado nos resultados e na matriz de decisão; o sentido diz
-                qual valor é melhor na comparação.
+                qual valor é melhor na comparação. "Meses além do limite" é sempre menor-melhor.
               </p>
+
+              <div className="space-y-2">
+                <Label>Limite de referência (opcional)</Label>
+                <div className="grid grid-cols-2 gap-3">
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder={formData.unidade ? `Ex: 30 (${formData.unidade})` : 'Ex: 30'}
+                    value={formData.limite ?? ''}
+                    onChange={(e) => setFormData({ ...formData, limite: e.target.value })}
+                  />
+                  <Select
+                    value={formData.limite_lado || 'acima'}
+                    onValueChange={(v) => setFormData({ ...formData, limite_lado: v })}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="acima">Ultrapassa quando acima</SelectItem>
+                      <SelectItem value="abaixo">Ultrapassa quando abaixo</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Valor admissível (ex.: rebaixamento máximo pela outorga ou pela posição das bombas). Com ele, os
+                  resultados contam os meses além do limite.
+                </p>
+              </div>
             </div>
             <Button onClick={handleSave} className="w-full">
               Salvar
@@ -259,6 +302,7 @@ export function Indicadores() {
               <TableHead>Combinação entre fontes</TableHead>
               <TableHead>Métrica</TableHead>
               <TableHead>Sentido</TableHead>
+              <TableHead>Limite</TableHead>
               <TableHead>Coluna padrão</TableHead>
               <TableHead className="w-[100px]">Ações</TableHead>
             </TableRow>
@@ -266,7 +310,7 @@ export function Indicadores() {
           <TableBody>
             {loading && (
               <TableRow>
-                <TableCell colSpan={7} className="text-center py-4 text-muted-foreground">
+                <TableCell colSpan={8} className="text-center py-4 text-muted-foreground">
                   Carregando...
                 </TableCell>
               </TableRow>
@@ -296,6 +340,13 @@ export function Indicadores() {
                   <TableCell className="text-xs">
                     {ind.sentido === 'maior' ? 'Maior é melhor' : ind.sentido === 'menor' ? 'Menor é melhor' : '—'}
                   </TableCell>
+                  <TableCell className="text-xs whitespace-nowrap">
+                    {ind.limite !== null && ind.limite !== undefined
+                      ? `${ind.limite_lado === 'abaixo' ? '<' : '>'} ${Number(ind.limite).toLocaleString('pt-BR')}${
+                          ind.unidade ? ` ${ind.unidade}` : ''
+                        }`
+                      : '—'}
+                  </TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground">{ind.campo_extra || '—'}</TableCell>
                   <TableCell>
                     <div className="flex gap-2">
@@ -323,7 +374,7 @@ export function Indicadores() {
               ))}
             {!loading && indicadores.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="text-center py-4 text-muted-foreground">
+                <TableCell colSpan={8} className="text-center py-4 text-muted-foreground">
                   Nenhum indicador encontrado.
                 </TableCell>
               </TableRow>

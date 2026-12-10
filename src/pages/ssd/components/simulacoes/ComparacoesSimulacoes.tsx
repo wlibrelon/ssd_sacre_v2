@@ -19,6 +19,7 @@ import {
   metricaDe,
   nomeMetrica,
   sentidoDe,
+  unidadeDaMetrica,
   type IndicadorCadastro,
 } from '../../indicadoresSimulacao'
 
@@ -132,7 +133,7 @@ export function ComparacoesSimulacoes({
   useEffect(() => {
     supabase
       .from('indicadores')
-      .select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido')
+      .select('id_indicador, descricao, unidade, campo_extra, metrica, combinacao, sentido, limite, limite_lado')
       .then(({ data }) => setCadastro((data as IndicadorCadastro[]) || []))
   }, [])
 
@@ -162,7 +163,7 @@ export function ComparacoesSimulacoes({
       lista.push({
         codigo: base,
         nome: `${ind.descricao || `Indicador ${ind.id_indicador}`}${fonte}${ind.unidade ? ` (${ind.unidade})` : ''}`,
-        formatar: (v) => formatarIndicador(v, ind.unidade),
+        formatar: (v) => formatarIndicador(v, unidadeDaMetrica(ind, metricaDe(ind))),
         extra: { unidade: ind.unidade, metrica: metricaDe(ind), sentido: sentidoDe(ind) },
       })
     })
