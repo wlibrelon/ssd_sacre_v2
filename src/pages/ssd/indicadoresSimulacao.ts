@@ -111,8 +111,21 @@ export function lerChave(chave: string): { base: string; id_indicador: number; i
   }
 }
 
-/** Normaliza o tempo do CSV do mesmo jeito da importação principal (AAAA/MM). */
-export const normalizarTempo = (t: string) => (t || '').trim().replace(/^["']+|["']+$/g, '').replace(/-/g, '/')
+/** Normaliza a data de um CSV para o mês "AAAA/MM", qualquer que seja o
+ * formato: AAAA-MM, AAAA/MM, AAAA-MM-DD, AAAA/MM/DD (com ou sem hora),
+ * DD/MM/AAAA, DD-MM-AAAA e MM/AAAA. Antes, "2026-01" e "2026-01-01" viravam
+ * meses diferentes e duplicavam o período de um modelo. */
+export function normalizarTempo(bruto: string): string {
+  const t = (bruto || '').trim().replace(/^["']+|["']+$/g, '').trim()
+  const mes = (a: string, m: string) => `${a}/${m.padStart(2, '0')}`
+  let r = /^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?(?:[ T].*)?$/.exec(t)
+  if (r) return mes(r[1], r[2])
+  r = /^\d{1,2}[-/.](\d{1,2})[-/.](\d{4})(?:[ T].*)?$/.exec(t)
+  if (r) return mes(r[2], r[1])
+  r = /^(\d{1,2})[-/.](\d{4})$/.exec(t)
+  if (r) return mes(r[2], r[1])
+  return t.replace(/-/g, '/')
+}
 
 /** Mês como número contínuo (ano × 12 + mês) a partir de "AAAA/MM…" */
 const mesContinuo = (tempo: string) => {

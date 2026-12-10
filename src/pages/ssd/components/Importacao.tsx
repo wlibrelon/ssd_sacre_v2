@@ -31,6 +31,7 @@ import {
   Activity,
 } from 'lucide-react'
 import { IndicadoresModeloDialog } from './IndicadoresModeloDialog'
+import { normalizarTempo } from '../indicadoresSimulacao'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 const formatData = (data: any): string => {
@@ -529,7 +530,8 @@ export function Importacao() {
       .map((l) => {
         const parts = l.split(sep)
         return {
-          tempo: (parts[tIdxFinal] || '').trim().replace(/^["']+|["']+$/g, '').replace(/-/g, '/'),
+          // Mês sempre como AAAA/MM, qualquer que seja o formato da data no CSV
+          tempo: normalizarTempo(parts[tIdxFinal] || ''),
           // Antes todos os pontos eram removidos (milhar no formato brasileiro),
           // o que transformava 2563985.31 em 256398531.
           valor: lerNumero(parts[vIdxFinal]) ?? 0,

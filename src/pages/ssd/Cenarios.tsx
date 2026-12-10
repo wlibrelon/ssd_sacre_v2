@@ -19,7 +19,7 @@ import {
 } from './components/simulacoes/QuadroSimulacoes'
 import { ComparacoesSimulacoes } from './components/simulacoes/ComparacoesSimulacoes'
 import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components/simulacoes/tipos'
-import { agregarPorTempo, calcularIndicadores, serieParaGravar } from './resultadosSimulacao'
+import { agregarPorTempo, calcularIndicadores, mediaComValor, serieParaGravar } from './resultadosSimulacao'
 import {
   METRICAS,
   calcularSeriesIndicadores,
@@ -1134,14 +1134,23 @@ export default function Cenarios() {
     // gravados como 0, apagando o CAPEX/OPEX importado).
     const temValor = (mapa: Record<string, number>, chave: string) =>
       Object.prototype.hasOwnProperty.call(mapa, chave)
+    // OPEX é somado entre as fontes; a tabela de referência "opex" é um total
+    // mensal (sem fonte), então entra numa só linha do mês e zera as demais —
+    // assim o total do mês é o valor da tabela.
+    const opexJaAplicado = new Set<string>()
     const dsUpdated = allRows.map((row) => {
       const tNorm = row.tempo ? row.tempo.replace(/\//g, '-') : ''
       const chaveAcao = `${tNorm}_${row.id_fonte}`
+      let opex = row.opex
+      if (temValor(opexMap, tNorm)) {
+        opex = opexJaAplicado.has(tNorm) ? 0 : opexMap[tNorm]
+        opexJaAplicado.add(tNorm)
+      }
       return {
         ...row,
         capex_estrategia: temValor(capexAcaoMap, chaveAcao) ? capexAcaoMap[chaveAcao] : row.capex_estrategia,
         capex_perdas: temValor(capexPerdasMap, tNorm) ? capexPerdasMap[tNorm] : row.capex_perdas,
-        opex: temValor(opexMap, tNorm) ? opexMap[tNorm] : row.opex,
+        opex,
       }
     })
 
@@ -1232,19 +1241,19 @@ export default function Cenarios() {
     const limiarCrise = simObj?.limiar_crise ?? 0.6
     const limiarColapso = simObj?.limiar_colapso ?? 0.4
 
-    const porTempo: Record<string, { volTotal: number; demTotal: number; demCount: number }> = {}
+    // Demanda regional: média das linhas que têm valor (mesma regra de agregarPorTempo)
+    const porTempo: Record<string, { volTotal: number; demandas: number[] }> = {}
     processedData.forEach((row: any) => {
       const t = row.tempo
-      if (!porTempo[t]) porTempo[t] = { volTotal: 0, demTotal: 0, demCount: 0 }
+      if (!porTempo[t]) porTempo[t] = { volTotal: 0, demandas: [] }
       porTempo[t].volTotal += row.volume_distribuido || 0
-      porTempo[t].demTotal += row.demanda || 0
-      porTempo[t].demCount += 1
+      porTempo[t].demandas.push(Number(row.demanda) || 0)
     })
 
     const temposUnicos = Object.keys(porTempo).sort()
     const indicesMes = temposUnicos.map((tempo) => {
-      const { volTotal, demTotal, demCount } = porTempo[tempo]
-      const demRegional = demCount > 0 ? demTotal / demCount : 0
+      const { volTotal, demandas } = porTempo[tempo]
+      const demRegional = mediaComValor(demandas)
       const indice = demRegional > 0 ? Math.min(1, volTotal / demRegional) : 1
       return { tempo, indice, volTotal, demTotal: demRegional }
     })

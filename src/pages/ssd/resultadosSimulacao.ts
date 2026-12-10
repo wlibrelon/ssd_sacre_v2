@@ -5,15 +5,17 @@
 //
 // Definições por mês (todas as linhas de dados_simulacao daquele mês):
 //   captado / distribuído : soma das linhas (volumes são aditivos entre fontes)
-//   demanda               : média das linhas (a demanda é regional; cada fonte
-//                           traz a mesma demanda da região) — mesma definição
-//                           usada no Índice de Segurança Hídrica
+//   demanda               : regional — média das linhas que têm valor (cada
+//                           modelo traz a mesma demanda da região; um modelo
+//                           sem o dado não puxa a média para baixo) — mesma
+//                           definição usada no Índice de Segurança Hídrica
 //   índice                : min(1, distribuído ÷ demanda)
 //   CAPEX                 : CAPEX das estratégias (somado entre fontes, média
 //                           das linhas de uma mesma fonte) + CAPEX de perdas
-//                           (regional: média das linhas)
-//   OPEX                  : regional — média das linhas (antes era somado uma
-//                           vez por fonte, duplicando o valor com 2+ fontes)
+//                           (regional: média das linhas que têm valor)
+//   OPEX                  : de cada fonte — somado entre fontes (média das
+//                           linhas de uma mesma fonte), como o CAPEX das
+//                           estratégias
 
 export type MesSimulacao = {
   tempo: string
@@ -30,6 +32,8 @@ export type MesSimulacao = {
 }
 
 const media = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0)
+/** Média só dos valores diferentes de zero (variáveis regionais) */
+export const mediaComValor = (v: number[]) => media(v.filter((x) => x !== 0))
 const num = (v: any) => (v === null || v === undefined || Number.isNaN(Number(v)) ? 0 : Number(v))
 
 export function agregarPorTempo(rows: any[]): MesSimulacao[] {
@@ -53,13 +57,13 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
             : num(r.volume_captado) * (1 - num(r.perdas) / 100)),
         0,
       )
-      const demanda = media(linhas.map((r) => num(r.demanda)))
+      const demanda = mediaComValor(linhas.map((r) => num(r.demanda)))
       const capexEstrategias = Object.values(porFonte).reduce(
         (s, ls) => s + media(ls.map((r) => num(r.capex_estrategia))),
         0,
       )
-      const capexPerdas = media(linhas.map((r) => num(r.capex_perdas)))
-      const opex = media(linhas.map((r) => num(r.opex)))
+      const capexPerdas = mediaComValor(linhas.map((r) => num(r.capex_perdas)))
+      const opex = Object.values(porFonte).reduce((s, ls) => s + media(ls.map((r) => num(r.opex))), 0)
       const captadoPorFonte: Record<string, number> = {}
       Object.entries(porFonte).forEach(([f, ls]) => {
         captadoPorFonte[f] = ls.reduce((s, r) => s + num(r.volume_captado), 0)
