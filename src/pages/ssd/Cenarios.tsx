@@ -19,6 +19,7 @@ import {
 } from './components/simulacoes/QuadroSimulacoes'
 import { ComparacoesSimulacoes } from './components/simulacoes/ComparacoesSimulacoes'
 import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components/simulacoes/tipos'
+import { FluxoSimulacao } from './components/FluxoSimulacao'
 import { agregarPorTempo, calcularIndicadores, mediaComValor, serieParaGravar } from './resultadosSimulacao'
 import {
   METRICAS,
@@ -1729,6 +1730,7 @@ export default function Cenarios() {
         <p className="text-muted-foreground">
           Esse sistema permite avaliar estratégias de abastecimento de água a partir de diversas fontes de água, intervenções e cenários de disponibilidade e demanda hídrica.
         </p>
+        <FluxoSimulacao fontes={(refData.fontes || []).map((f: any) => f.nome_fonte).filter(Boolean)} />
       </div>
 
       {/* ════════════════════════════════════════════════════════════════════
