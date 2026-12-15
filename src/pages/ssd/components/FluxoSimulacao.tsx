@@ -35,10 +35,12 @@ function BlocoModulo({ m, className }: { m: Modulo; className?: string }) {
           </span>
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="bottom" align="start" className="w-80 p-0 overflow-hidden">
-        <div className="px-4 py-2 text-sm font-semibold text-white" style={{ backgroundColor: m.cor }}>
-          {m.numero}. {m.titulo}
-        </div>
+      <HoverCardContent
+        side="bottom"
+        align="start"
+        className="w-80 p-0 overflow-hidden border-t-4"
+        style={{ borderTopColor: m.cor }}
+      >
         <div className="space-y-3 p-4">
           <p className="text-sm text-slate-700">{m.descricao}</p>
           <div className="rounded-md px-3 py-2 text-xs" style={{ backgroundColor: m.corClara, color: m.corTextoClaro }}>
