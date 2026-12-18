@@ -653,7 +653,20 @@ export function Importacao() {
     )
 
   // ── Colunas de arquivo simples na tabela ─────────────────────────────────────
-  const FILE_COLS: {
+  // ── Colunas fixas da tabela "Modelos cadastrados" ─────────────────────────────
+// Imp, ID, Fonte, Cenários e Estratégias ficam congeladas ao rolar para os lados.
+const LARGURAS_FIXAS = [40, 52, 150, 190, 190]
+const colFixa = (i: number) => {
+  const left = LARGURAS_FIXAS.slice(0, i).reduce((a, b) => a + b, 0)
+  const w = LARGURAS_FIXAS[i]
+  return { left, width: w, minWidth: w, maxWidth: w }
+}
+const COL_FIXA_TH = 'sticky z-20 bg-slate-100 py-2.5 font-semibold text-slate-600 whitespace-nowrap'
+const COL_FIXA_ULTIMA = 'border-r border-slate-200 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.15)]'
+const colFixaTd = (editando: boolean) =>
+  `sticky z-10 ${editando ? 'bg-amber-50' : 'bg-white group-hover:bg-slate-50'}`
+
+const FILE_COLS: {
     key: keyof Omit<EditingModelo, 'id_mod'>
     label: string
   }[] = [
@@ -894,15 +907,27 @@ export function Importacao() {
         </div>
 
         <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-100 sticky top-0 z-10">
+          <table className="w-full text-xs border-separate border-spacing-0">
+            <thead className="bg-slate-100 sticky top-0 z-30">
               <tr>
-                <th className="px-2 py-2.5 w-10 text-center font-semibold text-slate-600">Imp</th>
-                <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
+                <th
+                  className={`${COL_FIXA_TH} px-2 text-center`}
+                  style={colFixa(0)}
+                >
+                  Imp
+                </th>
+                <th className={`${COL_FIXA_TH} px-2 text-center`} style={colFixa(1)} title="Identificador do modelo">
+                  ID
+                </th>
+                <th className={`${COL_FIXA_TH} px-3 text-left`} style={colFixa(2)}>
                   Fonte
                 </th>
-                <th className="px-3 py-2.5 text-left font-semibold text-slate-600">Cenários</th>
-                <th className="px-3 py-2.5 text-left font-semibold text-slate-600">Estratégias</th>
+                <th className={`${COL_FIXA_TH} px-3 text-left`} style={colFixa(3)}>
+                  Cenários
+                </th>
+                <th className={`${COL_FIXA_TH} px-3 text-left ${COL_FIXA_ULTIMA}`} style={colFixa(4)}>
+                  Estratégias
+                </th>
                 {FILE_COLS.map((col) => (
                   <th
                     key={col.key}
@@ -927,7 +952,7 @@ export function Importacao() {
               {modelos.length === 0 && (
                 <tr>
                   <td
-                    colSpan={FILE_COLS.length + 7}
+                    colSpan={FILE_COLS.length + 8}
                     className="px-4 py-8 text-center text-slate-400"
                   >
                     Nenhum modelo cadastrado.
@@ -939,10 +964,12 @@ export function Importacao() {
                 return (
                   <tr
                     key={m.id_mod}
-                    className={`hover:bg-slate-50 transition-colors ${isEditing ? 'bg-amber-50/40' : ''}`}
+                    className={`group transition-colors [&>td]:border-b [&>td]:border-slate-100 ${
+                      isEditing ? 'bg-amber-50' : 'bg-white hover:bg-slate-50'
+                    }`}
                   >
-                    {/* Checkbox */}
-                    <td className="px-2 py-2 text-center">
+                    {/* Checkbox (coluna fixa) */}
+                    <td className={`${colFixaTd(isEditing)} px-2 py-2 text-center`} style={colFixa(0)}>
                       <Checkbox
                         checked={!!selectedModels[m.id_mod]}
                         onCheckedChange={(c) =>
@@ -951,13 +978,25 @@ export function Importacao() {
                       />
                     </td>
 
-                    {/* Fonte */}
-                    <td className="px-3 py-2 font-medium text-slate-700 whitespace-nowrap">
+                    {/* ID do modelo (coluna fixa) */}
+                    <td
+                      className={`${colFixaTd(isEditing)} px-2 py-2 text-center font-mono text-slate-500`}
+                      style={colFixa(1)}
+                    >
+                      {m.id_mod}
+                    </td>
+
+                    {/* Fonte (coluna fixa) */}
+                    <td
+                      className={`${colFixaTd(isEditing)} px-3 py-2 font-medium text-slate-700 truncate`}
+                      style={colFixa(2)}
+                      title={formatData(m.fonte_agua?.nome_fonte) || `Fonte ${m.id_fonte}`}
+                    >
                       {formatData(m.fonte_agua?.nome_fonte) || `Fonte ${m.id_fonte}`}
                     </td>
 
-                    {/* Cenários — array de strings */}
-                    <td className="px-3 py-2 text-slate-600 max-w-[180px]">
+                    {/* Cenários — array de strings (coluna fixa) */}
+                    <td className={`${colFixaTd(isEditing)} px-3 py-2 text-slate-600`} style={colFixa(3)}>
                       {Array.isArray(m.cenario) && m.cenario.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {m.cenario.map((c: string) => (
@@ -974,8 +1013,11 @@ export function Importacao() {
                       )}
                     </td>
 
-                    {/* Estratégias — array de strings */}
-                    <td className="px-3 py-2 text-slate-600 max-w-[180px]">
+                    {/* Estratégias — array de strings (coluna fixa) */}
+                    <td
+                      className={`${colFixaTd(isEditing)} ${COL_FIXA_ULTIMA} px-3 py-2 text-slate-600`}
+                      style={colFixa(4)}
+                    >
                       {Array.isArray(m.estrategia) && m.estrategia.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {m.estrategia.map((e: string) => (

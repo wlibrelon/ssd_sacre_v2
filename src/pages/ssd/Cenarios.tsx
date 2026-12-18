@@ -28,6 +28,7 @@ import {
   formatarIndicador,
   metricaDe,
   nomeCombinacao,
+  nomeMetrica,
   resultadosDosIndicadores,
   unidadeDaMetrica,
   type IndicadorCadastro,
@@ -498,6 +499,27 @@ export default function Cenarios() {
     }
   })
   // Modelos da fonte escolhida em "Adicionar nova fonte" (guia de montagem)
+  // Todos os modelos cadastrados: identificam (pelo ID) cada combinação da
+  // tabela de modelos para simulação
+  const [modelosCadastrados, setModelosCadastrados] = useState<
+    { id_mod: number; id_fonte: number; cenario: string[]; estrategia: string[] }[]
+  >([])
+  useEffect(() => {
+    supabase
+      .from('modelos')
+      .select('id_mod, id_fonte, cenario, estrategia')
+      .order('id_mod')
+      .then(({ data }) => setModelosCadastrados((data as any[]) || []))
+  }, [])
+  const idsModelos = (idFonte: number, cenarios: string[], estrategias: string[]) =>
+    modelosCadastrados
+      .filter(
+        (m) =>
+          m.id_fonte === idFonte &&
+          conjunto(m.cenario) === conjunto(cenarios) &&
+          conjunto(m.estrategia) === conjunto(estrategias),
+      )
+      .map((m) => m.id_mod)
   const [modelosFonte, setModelosFonte] = useState<
     { id_mod: number; cenario: string[]; estrategia: string[]; comDados: boolean }[]
   >([])
@@ -542,6 +564,8 @@ export default function Cenarios() {
 
   // Séries dos indicadores para simulação na última execução (aba Indicadores)
   const [seriesIndicadores, setSeriesIndicadores] = useState<SerieIndicador[]>([])
+  // Indicadores "por fonte": fontes no mesmo gráfico (true) ou um gráfico por fonte
+  const [fontesJuntasGrafico, setFontesJuntasGrafico] = useState(true)
 
   // ── Escolhas próprias do usuário: cenários de demanda, consumo e perdas e o
   // período. Ficam em simulacao_usuario e não alteram a configuração geral.
@@ -1361,26 +1385,70 @@ export default function Cenarios() {
   const limiarCrise = simObj?.limiar_crise ?? 0.6
   const limiarColapso = simObj?.limiar_colapso ?? 0.4
 
-  // Gráficos da aba Indicadores: um por unidade de medida, uma linha por série
-  const indicadoresCharts = (() => {
+  // Gráficos da aba Indicadores: um por indicador (escala e unidade próprias),
+  // todos com o mesmo eixo de tempo (o período simulado). Nos indicadores "por
+  // fonte", as fontes ficam no mesmo gráfico ou em gráficos separados, conforme
+  // a escolha do usuário. Cada gráfico traz a linha do limite (se houver) e a
+  // da métrica escolhida no cadastro, quando ela está na escala do indicador.
+  const METRICAS_NA_ESCALA = ['minimo', 'media', 'mediana', 'maximo', 'inicial', 'final']
+  const nomeSerieIndicador = (s: SerieIndicador) =>
+    s.id_fonte !== null
+      ? fontesMap[s.id_fonte] || `Fonte ${s.id_fonte}`
+      : s.indicador.descricao || `Indicador ${s.indicador.id_indicador}`
+  const temIndicadorPorFonte = (() => {
+    const cont: Record<number, number> = {}
+    seriesIndicadores.forEach((s) => {
+      if (s.id_fonte !== null) cont[s.indicador.id_indicador] = (cont[s.indicador.id_indicador] || 0) + 1
+    })
+    return Object.values(cont).some((n) => n > 1)
+  })()
+  const graficosIndicadores = (() => {
     if (!ran || seriesIndicadores.length === 0) return []
-    const nomeSerie = (s: SerieIndicador) =>
-      `${s.indicador.descricao || `Indicador ${s.indicador.id_indicador}`}${
-        s.id_fonte !== null ? ` – ${fontesMap[s.id_fonte] || `Fonte ${s.id_fonte}`}` : ''
-      }`
-    const porUnidade: Record<string, SerieIndicador[]> = {}
-    seriesIndicadores.forEach((s) => (porUnidade[s.indicador.unidade || 'sem unidade'] ||= []).push(s))
-    return Object.entries(porUnidade).map(([unidade, lista]) => {
-      const pontos: Record<string, any> = {}
-      lista.forEach((s) => s.serie.forEach((p) => ((pontos[p.tempo] ||= { tempo: p.tempo })[nomeSerie(s)] = p.valor)))
+    const tempos = Array.from(new Set(data.map((d: any) => d.tempo))).sort() as string[]
+    // Grupos na ordem da tabela de métricas
+    const grupos: SerieIndicador[][] = []
+    seriesIndicadores.forEach((s) => {
+      const juntar = s.id_fonte !== null && fontesJuntasGrafico
+      const g = juntar ? grupos.find((x) => x[0].indicador.id_indicador === s.indicador.id_indicador) : undefined
+      if (g) g.push(s)
+      else grupos.push([s])
+    })
+    return grupos.map((lista) => {
+      const ind = lista[0].indicador
+      const metrica = metricaDe(ind)
+      const linhas = lista.map(nomeSerieIndicador)
+      const chartData = tempos.map((tempo) => {
+        const ponto: any = { tempo }
+        lista.forEach((s, k) => {
+          const p = s.serie.find((x) => x.tempo === tempo)
+          ponto[linhas[k]] = p ? p.valor : null
+        })
+        return ponto
+      })
+      const fonteUnica = lista.length === 1 && lista[0].id_fonte !== null ? ` – ${linhas[0]}` : ''
       return {
-        unidade,
-        chartData: Object.values(pontos).sort((a: any, b: any) => a.tempo.localeCompare(b.tempo)),
-        linhas: lista.map(nomeSerie),
-        titulo: Array.from(new Set(lista.map((s) => s.indicador.descricao || ''))).join(' - '),
+        chave: lista.length === 1 ? lista[0].chave : `ind_${ind.id_indicador}`,
+        chaves: lista.map((s) => s.chave),
+        titulo: `${ind.descricao || `Indicador ${ind.id_indicador}`}${fonteUnica}`,
+        unidade: ind.unidade || '',
+        chartData,
+        linhas,
+        legenda: lista.length > 1 || lista[0].id_fonte !== null,
+        limite:
+          ind.limite !== null && ind.limite !== undefined && Number.isFinite(Number(ind.limite))
+            ? { valor: Number(ind.limite), lado: ind.limite_lado || 'acima' }
+            : null,
+        metrica,
+        metricaNaEscala: METRICAS_NA_ESCALA.includes(metrica),
+        valoresMetrica: lista.map((s) => s.metricas[metrica]),
       }
     })
   })()
+  const irParaGrafico = (chave: string, idIndicador: number) => {
+    const el =
+      document.getElementById(`graf-ind-${chave}`) || document.getElementById(`graf-ind-ind_${idIndicador}`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
 
   const segCard = segurancaHidrica
     ? (() => {
@@ -2173,6 +2241,12 @@ export default function Cenarios() {
                               />
                               )}
                             </th>
+                            <th
+                              className="px-3 py-2.5 text-center font-semibold text-slate-600 whitespace-nowrap"
+                              title="Identificador do modelo cadastrado (Construção de modelos para simulação)"
+                            >
+                              ID
+                            </th>
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                               Data
                             </th>
@@ -2209,6 +2283,18 @@ export default function Cenarios() {
                                       : 'Copiar para a sua lista e marcar para a simulação'
                                   }
                                 />
+                              </td>
+                              <td className="px-3 py-2.5 text-center font-mono text-slate-500 whitespace-nowrap">
+                                {(() => {
+                                  const ids = idsModelos(l.id_fonte, l.cenarios, l.estrategias)
+                                  return ids.length > 0 ? (
+                                    ids.join(', ')
+                                  ) : (
+                                    <span className="text-slate-300" title="Nenhum modelo cadastrado com esta combinação">
+                                      —
+                                    </span>
+                                  )
+                                })()}
                               </td>
                               <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap">
                                 {l.criado_at
@@ -2695,7 +2781,7 @@ export default function Cenarios() {
                   <TabsTrigger value="seguranca_hidrica">Índice de Segurança Hídrica</TabsTrigger>
                   <TabsTrigger value="por_fonte">Dados por Fonte</TabsTrigger>
                   <TabsTrigger value="captacao_distribuicao">Captação e Distribuição</TabsTrigger>
-                  <TabsTrigger value="indicadores" disabled={indicadoresCharts.length === 0}>
+                  <TabsTrigger value="indicadores" disabled={graficosIndicadores.length === 0}>
                     Indicadores
                   </TabsTrigger>
                   <TabsTrigger value="financeiro">Financeiro</TabsTrigger>
@@ -3040,7 +3126,12 @@ export default function Cenarios() {
                             {seriesIndicadores.map((s) => {
                               const usada = metricaDe(s.indicador)
                               return (
-                                <tr key={s.chave}>
+                                <tr
+                                  key={s.chave}
+                                  onClick={() => irParaGrafico(s.chave, s.indicador.id_indicador)}
+                                  className="cursor-pointer hover:bg-slate-50"
+                                  title="Ir para o gráfico"
+                                >
                                   <td className="px-3 py-2 align-top">
                                     <span className="font-medium text-slate-700">
                                       {s.indicador.descricao || `Indicador ${s.indicador.id_indicador}`}
@@ -3098,56 +3189,114 @@ export default function Cenarios() {
                       </p>
                     </div>
                   )}
-                  {indicadoresCharts.length > 0 ? (
-                    indicadoresCharts.map(({ unidade, chartData, linhas, titulo }) => (
-                      <ChartWrapper
-                        key={unidade}
-                        title={`Indicadores: ${titulo}`}
-                        chartData={chartData}
-                        height={320}
-                      >
-                        <LineChart
-                          data={chartData}
-                          margin={{ top: 4, right: 24, left: 8, bottom: 4 }}
-                        >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                          <XAxis
-                            dataKey="tempo"
-                            tick={{ fontSize: 11 }}
-                            interval="preserveStartEnd"
+                  {graficosIndicadores.length > 0 ? (
+                    <div className="space-y-3">
+                      {temIndicadorPorFonte && (
+                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer w-fit">
+                          <Checkbox
+                            checked={fontesJuntasGrafico}
+                            onCheckedChange={(v) => setFontesJuntasGrafico(!!v)}
                           />
-                          <YAxis
-                            tick={{ fontSize: 11 }}
-                            label={{
-                              value: unidade,
-                              angle: -90,
-                              position: 'insideLeft',
-                              offset: 10,
-                              style: { fontSize: 11 },
-                            }}
-                          />
-                          <Tooltip
-                            contentStyle={{ fontSize: 12 }}
-                            formatter={(value: any) =>
-                              typeof value === 'number'
-                                ? value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
-                                : value
-                            }
-                          />
-                          <Legend wrapperStyle={{ fontSize: 12 }} />
-                          {linhas.map((linha, idx) => (
-                            <Line
-                              key={linha}
-                              type="monotone"
-                              dataKey={linha}
-                              stroke={LINE_COLORS[idx % LINE_COLORS.length]}
-                              dot={false}
-                              strokeWidth={2}
-                            />
-                          ))}
-                        </LineChart>
-                      </ChartWrapper>
-                    ))
+                          Nos indicadores calculados por fonte, mostrar as fontes no mesmo gráfico
+                        </label>
+                      )}
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {graficosIndicadores.map((g) => (
+                          <div key={g.chave} id={`graf-ind-${g.chave}`} className="scroll-mt-24 space-y-1">
+                            <ChartWrapper
+                              title={g.unidade ? `${g.titulo} (${g.unidade})` : g.titulo}
+                              chartData={g.chartData}
+                              height={280}
+                            >
+                              <LineChart data={g.chartData} margin={{ top: 8, right: 24, left: 8, bottom: 4 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                                <XAxis dataKey="tempo" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
+                                <YAxis
+                                  tick={{ fontSize: 11 }}
+                                  domain={['auto', 'auto']}
+                                  label={
+                                    g.unidade
+                                      ? {
+                                          value: g.unidade,
+                                          angle: -90,
+                                          position: 'insideLeft',
+                                          offset: 10,
+                                          style: { fontSize: 11 },
+                                        }
+                                      : undefined
+                                  }
+                                />
+                                <Tooltip
+                                  contentStyle={{ fontSize: 12 }}
+                                  formatter={(value: any) =>
+                                    typeof value === 'number'
+                                      ? value.toLocaleString('pt-BR', { maximumFractionDigits: 3 })
+                                      : value
+                                  }
+                                />
+                                {g.legenda && <Legend wrapperStyle={{ fontSize: 12 }} />}
+                                {g.limite && (
+                                  <ReferenceLine
+                                    y={g.limite.valor}
+                                    stroke="#dc2626"
+                                    strokeDasharray="6 3"
+                                    strokeWidth={1.5}
+                                    ifOverflow="extendDomain"
+                                    label={{
+                                      value: `limite: ${formatarIndicador(g.limite.valor, g.unidade)}`,
+                                      position: 'insideTopRight',
+                                      fill: '#dc2626',
+                                      fontSize: 11,
+                                    }}
+                                  />
+                                )}
+                                {g.metricaNaEscala &&
+                                  g.valoresMetrica.map((v, k) =>
+                                    v === null || v === undefined ? null : (
+                                      <ReferenceLine
+                                        key={`m-${k}`}
+                                        y={v}
+                                        stroke={LINE_COLORS[k % LINE_COLORS.length]}
+                                        strokeDasharray="2 4"
+                                        strokeWidth={1.5}
+                                        label={{
+                                          value: `${nomeMetrica(g.metrica).toLowerCase()}${
+                                            g.linhas.length > 1 ? ` (${g.linhas[k]})` : ''
+                                          }: ${formatarIndicador(v)}`,
+                                          position: 'insideBottomLeft',
+                                          fill: LINE_COLORS[k % LINE_COLORS.length],
+                                          fontSize: 11,
+                                        }}
+                                      />
+                                    ),
+                                  )}
+                                {g.linhas.map((linha, idx) => (
+                                  <Line
+                                    key={linha}
+                                    type="monotone"
+                                    dataKey={linha}
+                                    stroke={LINE_COLORS[idx % LINE_COLORS.length]}
+                                    dot={false}
+                                    strokeWidth={2}
+                                    connectNulls
+                                  />
+                                ))}
+                              </LineChart>
+                            </ChartWrapper>
+                            {!g.metricaNaEscala && (
+                              <p className="text-[11px] text-muted-foreground px-1">
+                                A métrica do cadastro ({nomeMetrica(g.metrica).toLowerCase()}) não está na escala do
+                                gráfico; o valor está na tabela acima.
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Linha vermelha tracejada: limite de referência do cadastro. Linha pontilhada: valor da métrica
+                        escolhida no cadastro. Clique numa linha da tabela para ir ao gráfico do indicador.
+                      </p>
+                    </div>
                   ) : (
                     <p className="text-xs text-muted-foreground py-4 text-center">
                       Nenhum dos modelos desta simulação tem indicadores importados.
