@@ -1441,9 +1441,37 @@ export default function Cenarios() {
         metrica,
         metricaNaEscala: METRICAS_NA_ESCALA.includes(metrica),
         valoresMetrica: lista.map((s) => s.metricas[metrica]),
+        escala: escalaIndicador([
+          ...lista.flatMap((s) => s.serie.map((p) => p.valor)),
+          ...(ind.limite !== null && ind.limite !== undefined && Number.isFinite(Number(ind.limite))
+            ? [Number(ind.limite)]
+            : []),
+        ]),
       }
     })
   })()
+  // Escala do eixo Y calculada aqui: com a escala automática, o gráfico não se
+  // estende até o limite quando ele está fora da faixa dos dados (a linha do
+  // limite ficava invisível). Inclui dados, limite e métrica; marcas regulares.
+  const escalaIndicador = (valores: number[]) => {
+    const v = valores.filter((x) => Number.isFinite(x))
+    if (v.length === 0) return { domain: ['auto', 'auto'] as any, ticks: undefined as number[] | undefined }
+    let lo = Math.min(...v)
+    let hi = Math.max(...v)
+    if (lo === hi) {
+      lo -= Math.abs(lo) * 0.1 || 1
+      hi += Math.abs(hi) * 0.1 || 1
+    }
+    const bruto = (hi - lo) / 4
+    const pot = Math.pow(10, Math.floor(Math.log10(bruto)))
+    const passo = ([1, 2, 2.5, 5, 10].find((f) => f * pot >= bruto) || 10) * pot
+    const ini = Math.floor(lo / passo) * passo
+    const fim = Math.ceil(hi / passo) * passo
+    const ticks: number[] = []
+    for (let t = ini; t <= fim + passo / 2; t += passo) ticks.push(Number(t.toPrecision(12)))
+    return { domain: [ini, fim] as [number, number], ticks }
+  }
+
   const irParaGrafico = (chave: string, idIndicador: number) => {
     const el =
       document.getElementById(`graf-ind-${chave}`) || document.getElementById(`graf-ind-ind_${idIndicador}`)
@@ -3213,7 +3241,8 @@ export default function Cenarios() {
                                 <XAxis dataKey="tempo" tick={{ fontSize: 11 }} interval="preserveStartEnd" />
                                 <YAxis
                                   tick={{ fontSize: 11 }}
-                                  domain={['auto', 'auto']}
+                                  domain={g.escala.domain}
+                                  ticks={g.escala.ticks}
                                   label={
                                     g.unidade
                                       ? {
@@ -3241,7 +3270,6 @@ export default function Cenarios() {
                                     stroke="#dc2626"
                                     strokeDasharray="6 3"
                                     strokeWidth={1.5}
-                                    ifOverflow="extendDomain"
                                     label={{
                                       value: `limite: ${formatarIndicador(g.limite.valor, g.unidade)}`,
                                       position: 'insideTopRight',
