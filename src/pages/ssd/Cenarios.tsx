@@ -1402,8 +1402,50 @@ export default function Cenarios() {
     })
     return Object.values(cont).some((n) => n > 1)
   })()
+  // Escala do eixo Y calculada aqui: com a escala automática, o gráfico não se
+  // estende até o limite quando ele está fora da faixa dos dados (a linha do
+  // limite ficava invisível). Inclui dados, limite e métrica; marcas regulares.
+  const escalaIndicador = (valores: number[]) => {
+    const v = valores.filter((x) => Number.isFinite(x))
+    if (v.length === 0) return { domain: ['auto', 'auto'] as any, ticks: undefined as number[] | undefined }
+    let lo = v.reduce((a, b) => (b < a ? b : a), v[0])
+    let hi = v.reduce((a, b) => (b > a ? b : a), v[0])
+    // Série (quase) constante: diferenças da ordem do arredondamento contam
+    // como iguais — senão o passo das marcas fica menor que a precisão do
+    // número e o laço abaixo nunca termina (travava a página).
+    const escalaRef = Math.max(Math.abs(lo), Math.abs(hi), 1e-12)
+    if (hi - lo <= escalaRef * 1e-9) {
+      const folga = escalaRef * 0.1 || 1
+      lo -= folga
+      hi += folga
+    }
+    const bruto = (hi - lo) / 4
+    const pot = Math.pow(10, Math.floor(Math.log10(bruto)))
+    const passo = ([1, 2, 2.5, 5, 10].find((f) => f * pot >= bruto) || 10) * pot
+    if (!Number.isFinite(passo) || passo <= 0) return { domain: [lo, hi] as [number, number], ticks: undefined }
+    const ini = Math.floor(lo / passo) * passo
+    const fim = Math.ceil(hi / passo) * passo
+    const ticks: number[] = []
+    // No máximo 12 marcas, calculadas por índice (sem acumular erro)
+    for (let k = 0; k <= 12; k++) {
+      const t = ini + k * passo
+      if (t > fim + passo / 2) break
+      ticks.push(Number(t.toPrecision(12)))
+    }
+    return { domain: [ini, fim] as [number, number], ticks }
+  }
+
   const graficosIndicadores = (() => {
     if (!ran || seriesIndicadores.length === 0) return []
+    try {
+      return montarGraficosIndicadores()
+    } catch (e) {
+      // Um erro nos gráficos de indicadores não pode derrubar a página
+      console.error('Erro ao montar os gráficos de indicadores:', e)
+      return []
+    }
+  })()
+  function montarGraficosIndicadores() {
     const tempos = Array.from(new Set(data.map((d: any) => d.tempo))).sort() as string[]
     // Grupos na ordem da tabela de métricas
     const grupos: SerieIndicador[][] = []
@@ -1449,29 +1491,7 @@ export default function Cenarios() {
         ]),
       }
     })
-  })()
-  // Escala do eixo Y calculada aqui: com a escala automática, o gráfico não se
-  // estende até o limite quando ele está fora da faixa dos dados (a linha do
-  // limite ficava invisível). Inclui dados, limite e métrica; marcas regulares.
-  const escalaIndicador = (valores: number[]) => {
-    const v = valores.filter((x) => Number.isFinite(x))
-    if (v.length === 0) return { domain: ['auto', 'auto'] as any, ticks: undefined as number[] | undefined }
-    let lo = Math.min(...v)
-    let hi = Math.max(...v)
-    if (lo === hi) {
-      lo -= Math.abs(lo) * 0.1 || 1
-      hi += Math.abs(hi) * 0.1 || 1
-    }
-    const bruto = (hi - lo) / 4
-    const pot = Math.pow(10, Math.floor(Math.log10(bruto)))
-    const passo = ([1, 2, 2.5, 5, 10].find((f) => f * pot >= bruto) || 10) * pot
-    const ini = Math.floor(lo / passo) * passo
-    const fim = Math.ceil(hi / passo) * passo
-    const ticks: number[] = []
-    for (let t = ini; t <= fim + passo / 2; t += passo) ticks.push(Number(t.toPrecision(12)))
-    return { domain: [ini, fim] as [number, number], ticks }
   }
-
   const irParaGrafico = (chave: string, idIndicador: number) => {
     const el =
       document.getElementById(`graf-ind-${chave}`) || document.getElementById(`graf-ind-ind_${idIndicador}`)
