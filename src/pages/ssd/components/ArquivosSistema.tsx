@@ -230,14 +230,17 @@ export function ArquivosSistema() {
     <Card>
       <CardHeader>
         <CardTitle className="text-sm">Arquivos do sistema (todas as fontes)</CardTitle>
+        {/* Texto explicativo comentado (2026-12-22) — o usuário vai propor um novo texto.
         <p className="text-xs text-muted-foreground">
-          Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para o sistema inteiro, não para uma fonte (qualquer outro CAPEX entra como CAPEX de estratégia, no modelo). Pode haver
-          vários arquivos de um mesmo tipo (por exemplo, duas projeções de demanda): cada usuário escolhe qual usar nos
-          Parâmetros da simulação, pela descrição. Os arquivos ficam no armazenamento (Upload de arquivos) e precisam ter
-          a coluna <span className="font-mono">tempo</span> e uma coluna de valores. Nos arquivos de demanda, uma coluna de
-          população (opcional) é importada junto: com ela, a simulação com demanda importada mostra a população, o consumo
-          per capita resultante, a população não atendida e o custo por habitante.
+          Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para o sistema inteiro, não para uma fonte (qualquer
+          outro CAPEX entra como CAPEX de estratégia, no modelo). Pode haver vários arquivos de um mesmo tipo (por
+          exemplo, duas projeções de demanda): cada usuário escolhe qual usar nos Parâmetros da simulação, pela
+          descrição. Os arquivos ficam no armazenamento (Upload de arquivos) e precisam ter a coluna tempo e uma coluna
+          de valores. Nos arquivos de demanda, uma coluna de população (opcional) é importada junto: com ela, a
+          simulação com demanda importada mostra a população, o consumo per capita resultante, a população não
+          atendida e o custo por habitante.
         </p>
+        */}
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Novo arquivo */}
