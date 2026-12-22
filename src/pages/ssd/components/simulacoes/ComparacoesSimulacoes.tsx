@@ -379,6 +379,16 @@ export function ComparacoesSimulacoes({
     </div>
   )
 
+  /** Modo da demanda/perdas gravado; nas simulações antigas, o que estava nos
+   * parâmetros gerais da época (demanda/perdas automáticas). */
+  const modoDe = (s: SimulacaoGravada, qual: 'demanda' | 'perdas'): 'calculada' | 'importada' => {
+    const c: any = s.parametros?.cenarios || {}
+    const m = qual === 'demanda' ? c.demanda_modo : c.perdas_modo
+    if (m === 'calculada' || m === 'importada') return m
+    const g: any = s.parametros?.globais || {}
+    return (qual === 'demanda' ? g.demanda_auto : g.perdas_auto) ? 'calculada' : 'importada'
+  }
+
   const fmtNum = (v: any, d = 2) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d }))
 
   return (
@@ -470,35 +480,71 @@ export function ComparacoesSimulacoes({
             })}
           />
           <Linha secao rotulo="Demanda" />
-          <Linha rotulo="Cálculo da demanda" celulas={simulacoes.map((s) => (s.parametros?.globais?.demanda_auto ? 'Automática' : 'Importada'))} />
+          <Linha
+            rotulo="Demanda"
+            celulas={simulacoes.map((s) =>
+              modoDe(s, 'demanda') === 'calculada'
+                ? 'Calculada'
+                : `Importada${s.parametros?.cenarios?.arq_demanda ? ` — ${s.parametros.cenarios.arq_demanda}` : ''}`,
+            )}
+          />
           <Linha
             rotulo="Cenário de crescimento populacional"
             celulas={simulacoes.map((s) => {
               const c = s.parametros?.cenarios
-              return s.parametros?.globais?.demanda_auto && c?.nome_cd ? `${c.nome_cd} (${fmtNum(c.percentual_cd)} % a.a.)` : '—'
+              if (modoDe(s, 'demanda') !== 'calculada' || c?.percentual_cd == null) return '—'
+              return c.nome_cd ? `${c.nome_cd} (${fmtNum(c.percentual_cd)} % a.a.)` : `${fmtNum(c.percentual_cd)} % a.a.`
             })}
           />
           <Linha
             rotulo="Cenário de consumo per capita"
             celulas={simulacoes.map((s) => {
               const c = s.parametros?.cenarios
-              return s.parametros?.globais?.demanda_auto && c?.nome_cc ? `${c.nome_cc} (${fmtNum(c.vol_hab, 1)} L/hab./dia)` : '—'
+              if (modoDe(s, 'demanda') !== 'calculada' || c?.vol_hab == null) return '—'
+              return c.nome_cc ? `${c.nome_cc} (${fmtNum(c.vol_hab, 1)} L/hab./dia)` : `${fmtNum(c.vol_hab, 1)} L/hab./dia`
             })}
           />
           {DESCRITIVOS.filter((d) => d.codigo.startsWith('populacao')).map((d) => (
             <Linha key={d.codigo} rotulo={d.nome} celulas={simulacoes.map((s) => formatar(valorDe(s, d.codigo), d.formato))} />
           ))}
           <Linha secao rotulo="Perdas" />
-          <Linha rotulo="Cálculo das perdas" celulas={simulacoes.map((s) => (s.parametros?.globais?.perdas_auto ? 'Automáticas' : 'Importadas'))} />
+          <Linha
+            rotulo="Perdas"
+            celulas={simulacoes.map((s) =>
+              modoDe(s, 'perdas') === 'calculada'
+                ? 'Calculadas'
+                : `Importadas${s.parametros?.cenarios?.arq_perdas ? ` — ${s.parametros.cenarios.arq_perdas}` : ''}`,
+            )}
+          />
           <Linha
             rotulo="Cenário de meta de perdas"
             celulas={simulacoes.map((s) => {
               const c = s.parametros?.cenarios
-              return s.parametros?.globais?.perdas_auto && c?.nome_cp ? `${c.nome_cp} (${fmtNum(c.percentual_cp)} %)` : '—'
+              if (modoDe(s, 'perdas') !== 'calculada' || c?.percentual_cp == null) return '—'
+              return c.nome_cp ? `${c.nome_cp} (${fmtNum(c.percentual_cp)} %)` : `Meta de ${fmtNum(c.percentual_cp)} %`
             })}
           />
           {DESCRITIVOS.filter((d) => d.codigo.startsWith('perdas')).map((d) => (
             <Linha key={d.codigo} rotulo={d.nome} celulas={simulacoes.map((s) => formatar(valorDe(s, d.codigo), d.formato))} />
+          ))}
+          <Linha secao rotulo="Custos do sistema" />
+          {(
+            [
+              ['CAPEX do sistema', 'arq_capex'],
+              ['CAPEX de perdas', 'arq_capex_perdas'],
+              ['OPEX do sistema', 'arq_opex'],
+            ] as const
+          ).map(([rotulo, campo]) => (
+            <Linha
+              key={campo}
+              rotulo={rotulo}
+              celulas={simulacoes.map((s) => {
+                const c: any = s.parametros?.cenarios || {}
+                // Gravadas antes dos arquivos do sistema não têm a informação
+                if (!('demanda_modo' in c)) return <span className="text-muted-foreground">—</span>
+                return c[campo] || <span className="text-muted-foreground">nenhum</span>
+              })}
+            />
           ))}
           <Linha secao rotulo="Parâmetros gerais" />
           <Linha

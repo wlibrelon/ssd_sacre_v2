@@ -33,6 +33,19 @@ export type ParametrosGravados = {
     id_cp?: number | null
     nome_cp?: string | null
     percentual_cp?: number | null
+    // Desde os arquivos do sistema (dez/2026): modo e arquivos escolhidos
+    demanda_modo?: 'calculada' | 'importada'
+    id_arq_demanda?: number | null
+    arq_demanda?: string | null
+    perdas_modo?: 'calculada' | 'importada'
+    id_arq_perdas?: number | null
+    arq_perdas?: string | null
+    id_arq_opex?: number | null
+    arq_opex?: string | null
+    id_arq_capex?: number | null
+    arq_capex?: string | null
+    id_arq_capex_perdas?: number | null
+    arq_capex_perdas?: string | null
   }
   periodo?: {
     ano_inicio?: number | null
@@ -57,13 +70,13 @@ export type SimulacaoGravada = {
   simulacao_resultados: ResultadoGravado[]
 }
 
-/** Parâmetros gerais cujo valor atual é comparado ao gravado (aviso de mudança) */
+/** Parâmetros gerais cujo valor atual é comparado ao gravado (aviso de mudança).
+ * O modo da demanda e das perdas (calculada/importada) deixou de ser geral:
+ * é escolha de cada usuário e fica em parametros.cenarios. */
 export const PARAMETROS_GERAIS: { campo: keyof NonNullable<ParametrosGravados['globais']>; nome: string }[] = [
   { campo: 'limiar_alerta', nome: 'Limiar de alerta' },
   { campo: 'limiar_crise', nome: 'Limiar de crise' },
   { campo: 'limiar_colapso', nome: 'Limiar de colapso' },
-  { campo: 'demanda_auto', nome: 'Demanda automática' },
-  { campo: 'perdas_auto', nome: 'Perdas automáticas' },
   { campo: 'pop_inicial', nome: 'População inicial' },
   { campo: 'perc_inicial_perdas', nome: 'Perc. inicial de perdas' },
   { campo: 'inicio_perdas', nome: 'Início da redução de perdas' },

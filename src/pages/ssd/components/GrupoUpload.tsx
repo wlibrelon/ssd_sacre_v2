@@ -16,6 +16,8 @@ export function GrupoUpload() {
     'perdas',
     'demandas',
     'capex_estrategias',
+    'opex_estrategias',
+    'capex',
     'capex_perdas',
     'opex',
     'indicadores',

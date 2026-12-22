@@ -1,0 +1,381 @@
+// Bloco "Arquivos do sistema" (Configurações → Construção de modelos para
+// simulação): arquivos de demanda, perdas, OPEX, CAPEX e CAPEX de perdas que
+// valem para todas as fontes. Cada arquivo tem uma descrição — é ela que o
+// usuário vê ao escolher o arquivo nos Parâmetros da simulação.
+import { useEffect, useState } from 'react'
+import { supabase } from '@/lib/supabase/client'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Pencil, RefreshCw, Trash2, Check, X } from 'lucide-react'
+import { FileSelectDialog, lerNumero } from './Importacao'
+import { normalizarTempo } from '../indicadoresSimulacao'
+import {
+  TIPOS_ARQUIVO_SISTEMA,
+  listarArquivosSistema,
+  nomeTipoArquivo,
+  type ArquivoSistema,
+  type TipoArquivoSistema,
+} from '../arquivosSistema'
+
+const limparCaminho = (p: string) => p.trim().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\//, '')
+const limparCelula = (v: string) => (v ?? '').trim().replace(/^["'\r]+|["'\r]+$/g, '')
+
+async function lerCSV(arquivo: string) {
+  const { data, error } = await supabase.storage.from('dados_brutos').download(limparCaminho(arquivo))
+  if (error || !data) throw new Error(`Não foi possível abrir o arquivo (${error?.message ?? 'não encontrado'})`)
+  const linhas = (await data.text())
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .map((l) => l.replace(/\r$/, ''))
+    .filter((l) => l.trim())
+  if (linhas.length < 2) throw new Error('O arquivo não tem dados')
+  const sep = (linhas[0].match(/;/g) || []).length >= (linhas[0].match(/,/g) || []).length ? ';' : ','
+  const cabecalho = linhas[0].split(sep).map(limparCelula)
+  const iTempo = cabecalho.findIndex((h) => h.toLowerCase().includes('tempo'))
+  if (iTempo < 0) throw new Error(`Coluna "tempo" não encontrada. Colunas: ${cabecalho.join(', ')}`)
+  return { cabecalho, iTempo, dados: linhas.slice(1).map((l) => l.split(sep)) }
+}
+
+/** Importa a coluna do arquivo (substitui a série anterior) e atualiza o período. */
+async function importarArquivo(a: { id: number; arquivo: string; coluna: string }) {
+  const csv = await lerCSV(a.arquivo)
+  const iCol = csv.cabecalho.findIndex((h) => h.toLowerCase() === a.coluna.toLowerCase())
+  if (iCol < 0) throw new Error(`Coluna "${a.coluna}" não encontrada no arquivo`)
+  const porTempo = new Map<string, number | null>()
+  csv.dados.forEach((partes) => {
+    const tempo = normalizarTempo(partes[csv.iTempo] || '')
+    if (tempo) porTempo.set(tempo, lerNumero(partes[iCol]))
+  })
+  if (porTempo.size === 0) throw new Error('Nenhum mês válido na coluna de tempo')
+  const { error: eDel } = await supabase.from('dados_sistema').delete().eq('id_arquivo', a.id)
+  if (eDel) throw eDel
+  const linhas = Array.from(porTempo.entries()).map(([tempo, valor]) => ({ id_arquivo: a.id, tempo, valor }))
+  for (let i = 0; i < linhas.length; i += 500) {
+    const { error } = await supabase.from('dados_sistema').insert(linhas.slice(i, i + 500))
+    if (error) throw error
+  }
+  const comValor = linhas.filter((l) => l.valor !== null).map((l) => l.tempo).sort()
+  const { error: eUpd } = await supabase
+    .from('arquivos_sistema')
+    .update({
+      meses: comValor.length,
+      primeiro: comValor[0] ?? null,
+      ultimo: comValor[comValor.length - 1] ?? null,
+      importado_em: new Date().toISOString(),
+    })
+    .eq('id', a.id)
+  if (eUpd) throw eUpd
+  return comValor.length
+}
+
+export function ArquivosSistema() {
+  const [lista, setLista] = useState<ArquivoSistema[]>([])
+  const [carregando, setCarregando] = useState(true)
+  const [ocupado, setOcupado] = useState<string | null>(null)
+
+  // Novo arquivo
+  const [tipo, setTipo] = useState<TipoArquivoSistema | ''>('')
+  const [descricao, setDescricao] = useState('')
+  const [arquivo, setArquivo] = useState('')
+  const [colunas, setColunas] = useState<string[]>([])
+  const [coluna, setColuna] = useState('')
+  const [erroArquivo, setErroArquivo] = useState('')
+
+  // Edição da descrição
+  const [editando, setEditando] = useState<{ id: number; descricao: string } | null>(null)
+
+  const carregar = async () => {
+    setCarregando(true)
+    try {
+      setLista(await listarArquivosSistema())
+    } catch (e: any) {
+      toast.error(`Erro ao carregar os arquivos do sistema: ${e?.message ?? e}`)
+    }
+    setCarregando(false)
+  }
+  useEffect(() => {
+    carregar()
+  }, [])
+
+  const escolherArquivo = async (caminho: string) => {
+    setArquivo(caminho)
+    setColunas([])
+    setColuna('')
+    setErroArquivo('')
+    if (!caminho) return
+    try {
+      const csv = await lerCSV(caminho)
+      const cols = csv.cabecalho.filter((c, i) => i !== csv.iTempo && c !== '')
+      setColunas(cols)
+      // Uma coluna só: já escolhida. Senão, tenta a de nome igual ao tipo.
+      setColuna(cols.length === 1 ? cols[0] : cols.find((c) => c.toLowerCase() === tipo) || '')
+    } catch (e: any) {
+      setErroArquivo(e?.message ?? 'Erro ao ler o arquivo')
+    }
+  }
+
+  const limparNovo = () => {
+    setTipo('')
+    setDescricao('')
+    setArquivo('')
+    setColunas([])
+    setColuna('')
+    setErroArquivo('')
+  }
+
+  const adicionar = async () => {
+    if (!tipo) return toast.error('Escolha o tipo do arquivo')
+    if (!descricao.trim()) return toast.error('Informe a descrição — é ela que aparece na escolha da simulação')
+    if (!arquivo) return toast.error('Escolha o arquivo')
+    if (!coluna) return toast.error('Escolha a coluna com os valores')
+    setOcupado('Importando…')
+    const { data, error } = await supabase
+      .from('arquivos_sistema')
+      .insert({ tipo, descricao: descricao.trim(), arquivo: limparCaminho(arquivo), coluna })
+      .select('id, arquivo, coluna')
+      .single()
+    if (error || !data) {
+      setOcupado(null)
+      return toast.error(`Erro ao cadastrar: ${error?.message}`)
+    }
+    try {
+      const meses = await importarArquivo(data as any)
+      toast.success(`Arquivo importado: ${meses} meses`)
+      limparNovo()
+    } catch (e: any) {
+      // Cadastro feito, importação falhou: fica na lista como "não importado"
+      toast.error(`Arquivo cadastrado, mas a importação falhou: ${e?.message ?? e}`, { duration: 10000 })
+    }
+    setOcupado(null)
+    carregar()
+  }
+
+  const reimportar = async (a: ArquivoSistema) => {
+    setOcupado(`Reimportando "${a.descricao}"…`)
+    try {
+      const meses = await importarArquivo(a)
+      toast.success(`"${a.descricao}": ${meses} meses importados`)
+    } catch (e: any) {
+      toast.error(`"${a.descricao}": ${e?.message ?? e}`, { duration: 10000 })
+    }
+    setOcupado(null)
+    carregar()
+  }
+
+  const salvarDescricao = async () => {
+    if (!editando) return
+    if (!editando.descricao.trim()) return toast.error('A descrição não pode ficar vazia')
+    const { error } = await supabase
+      .from('arquivos_sistema')
+      .update({ descricao: editando.descricao.trim() })
+      .eq('id', editando.id)
+    if (error) return toast.error(`Erro ao salvar: ${error.message}`)
+    setEditando(null)
+    carregar()
+  }
+
+  const remover = async (a: ArquivoSistema) => {
+    const { data: emUso } = await supabase.rpc('uso_arquivo_sistema', { p_id: a.id })
+    const n = Number(emUso) || 0
+    const aviso =
+      n > 0
+        ? `\n\nEste arquivo está escolhido por ${n} usuário(s) nos parâmetros da simulação. Para eles, a escolha volta para "calculada" (demanda e perdas) ou "nenhum" (custos).`
+        : ''
+    if (!confirm(`Excluir "${a.descricao}" (${nomeTipoArquivo(a.tipo)}) e os dados importados dele?${aviso}`)) return
+    const { error } = await supabase.from('arquivos_sistema').delete().eq('id', a.id)
+    if (error) return toast.error(`Erro ao excluir: ${error.message}`)
+    toast.success('Arquivo excluído')
+    carregar()
+  }
+
+  const fmtData = (iso: string | null) =>
+    iso
+      ? new Date(iso).toLocaleString('pt-BR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : null
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-sm">Arquivos do sistema (todas as fontes)</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Demanda, perdas, OPEX, CAPEX e CAPEX de perdas valem para o sistema inteiro, não para uma fonte. Pode haver
+          vários arquivos de um mesmo tipo (por exemplo, duas projeções de demanda): cada usuário escolhe qual usar nos
+          Parâmetros da simulação, pela descrição. Os arquivos ficam no armazenamento (Upload de arquivos) e precisam ter
+          a coluna <span className="font-mono">tempo</span> e uma coluna de valores.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {/* Novo arquivo */}
+        <div className="rounded-lg border bg-slate-50 p-3 space-y-3">
+          <h4 className="text-xs font-semibold text-slate-700">Adicionar arquivo</h4>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold">Tipo</label>
+              <select
+                className="w-full border rounded-md px-2 py-2 text-sm bg-white"
+                value={tipo}
+                onChange={(e) => setTipo(e.target.value as TipoArquivoSistema | '')}
+              >
+                <option value="">Selecione…</option>
+                {TIPOS_ARQUIVO_SISTEMA.map((t) => (
+                  <option key={t.valor} value={t.valor}>
+                    {t.nome} ({t.unidade})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1 md:col-span-2">
+              <label className="text-xs font-semibold">Descrição</label>
+              <Input
+                className="bg-white"
+                placeholder="Ex.: Projeção de demanda — IBGE 2024"
+                value={descricao}
+                onChange={(e) => setDescricao(e.target.value)}
+              />
+            </div>
+          </div>
+          <FileSelectDialog label="Arquivo" value={arquivo} onChange={escolherArquivo} />
+          {erroArquivo && <p className="text-xs text-red-600">{erroArquivo}</p>}
+          {colunas.length > 1 && (
+            <div className="space-y-1 max-w-sm">
+              <label className="text-xs font-semibold">Coluna com os valores</label>
+              <select
+                className="w-full border rounded-md px-2 py-2 text-sm bg-white"
+                value={coluna}
+                onChange={(e) => setColuna(e.target.value)}
+              >
+                <option value="">Selecione…</option>
+                {colunas.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="flex justify-end">
+            <Button size="sm" onClick={adicionar} disabled={!!ocupado}>
+              Adicionar e importar
+            </Button>
+          </div>
+        </div>
+
+        {/* Lista */}
+        <div className="border rounded-md overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-100">
+              <tr>
+                <th className="px-3 py-2 text-left font-semibold text-slate-600 w-10">ID</th>
+                <th className="px-3 py-2 text-left font-semibold text-slate-600">Tipo</th>
+                <th className="px-3 py-2 text-left font-semibold text-slate-600">Descrição</th>
+                <th className="px-3 py-2 text-left font-semibold text-slate-600">Arquivo / coluna</th>
+                <th className="px-3 py-2 text-left font-semibold text-slate-600">Período</th>
+                <th className="px-3 py-2 w-24" />
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {carregando && (
+                <tr>
+                  <td colSpan={6} className="px-3 py-3 text-muted-foreground">
+                    Carregando…
+                  </td>
+                </tr>
+              )}
+              {!carregando && lista.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-3 py-3 text-muted-foreground">
+                    Nenhum arquivo do sistema cadastrado.
+                  </td>
+                </tr>
+              )}
+              {lista.map((a) => (
+                <tr key={a.id}>
+                  <td className="px-3 py-2 font-mono text-slate-500">{a.id}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">{nomeTipoArquivo(a.tipo)}</td>
+                  <td className="px-3 py-2 min-w-[220px]">
+                    {editando?.id === a.id ? (
+                      <div className="flex items-center gap-1">
+                        <Input
+                          className="h-7 text-xs"
+                          value={editando.descricao}
+                          onChange={(e) => setEditando({ id: a.id, descricao: e.target.value })}
+                          autoFocus
+                        />
+                        <button type="button" onClick={salvarDescricao} title="Salvar" className="p-1 text-emerald-600">
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button type="button" onClick={() => setEditando(null)} title="Cancelar" className="p-1 text-slate-500">
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="font-medium text-slate-700">{a.descricao}</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <span className="block font-mono text-[10px] text-slate-500 truncate max-w-[240px]" title={a.arquivo}>
+                      {a.arquivo.split('/').pop()}
+                    </span>
+                    <span className="text-[10px] text-slate-400">coluna: {a.coluna}</span>
+                  </td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {a.importado_em ? (
+                      <>
+                        <span className="text-emerald-700">
+                          {a.primeiro} a {a.ultimo} ({a.meses} meses)
+                        </span>
+                        <span className="block text-[10px] text-slate-400">importado {fmtData(a.importado_em)}</span>
+                      </>
+                    ) : (
+                      <span className="text-amber-700">não importado</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditando({ id: a.id, descricao: a.descricao })}
+                        disabled={!!ocupado}
+                        title="Editar descrição"
+                        className="p-1 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-40"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => reimportar(a)}
+                        disabled={!!ocupado}
+                        title="Reimportar"
+                        className="p-1 rounded hover:bg-slate-100 text-primary disabled:opacity-40"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => remover(a)}
+                        disabled={!!ocupado}
+                        title="Excluir"
+                        className="p-1 rounded hover:bg-red-100 text-red-500 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {ocupado && <p className="text-xs font-medium text-amber-700">{ocupado}</p>}
+      </CardContent>
+    </Card>
+  )
+}

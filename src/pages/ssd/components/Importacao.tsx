@@ -31,6 +31,7 @@ import {
   Activity,
 } from 'lucide-react'
 import { IndicadoresModeloDialog } from './IndicadoresModeloDialog'
+import { ArquivosSistema } from './ArquivosSistema'
 import { normalizarTempo } from '../indicadoresSimulacao'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -219,11 +220,10 @@ type ModeloRow = {
   cenario: any
   estrategia: any
   arq_mod: string | null
-  arq_perdas: string | null
-  arq_demanda: string | null
+  // Por modelo: volume captado, CAPEX e OPEX das estratégias. Demanda, perdas,
+  // OPEX, CAPEX e CAPEX de perdas são arquivos do sistema (bloco próprio).
   arq_capex_estrategias: string | null
-  arq_capex_perdas: string | null
-  arq_opex: string | null
+  arq_opex_estrategia: string | null
   modelo_mapas?: { id_mapa: number }[] // mapas associados (biblioteca de mapas)
   modelo_indicadores?: { id: number }[] // arquivos de indicador (janela "Indicadores")
   fonte_agua?: { nome_fonte: string }
@@ -232,11 +232,8 @@ type ModeloRow = {
 type EditingModelo = {
   id_mod: number
   arq_mod: string
-  arq_perdas: string
-  arq_demanda: string
   arq_capex_estrategias: string
-  arq_capex_perdas: string
-  arq_opex: string
+  arq_opex_estrategia: string
 }
 
 // ── Componente principal ───────────────────────────────────────────────────────
@@ -270,11 +267,8 @@ export function Importacao() {
   const [estrategiasList, setEstrategiasList] = useState<{ label: string }[]>([])
   const [files, setFiles] = useState({
     arq_mod: '',
-    arq_perdas: '',
-    arq_demanda: '',
     arq_capex_estrategias: '',
-    arq_capex_perdas: '',
-    arq_opex: '',
+    arq_opex_estrategia: '',
   })
 
   // Edição inline da tabela modelos
@@ -352,11 +346,8 @@ export function Importacao() {
         cenario: cenarioArray,
         estrategia: estrategiaArray,
         arq_mod: files.arq_mod || null,
-        arq_perdas: files.arq_perdas || null,
-        arq_demanda: files.arq_demanda || null,
         arq_capex_estrategias: files.arq_capex_estrategias || null,
-        arq_capex_perdas: files.arq_capex_perdas || null,
-        arq_opex: files.arq_opex || null,
+        arq_opex_estrategia: files.arq_opex_estrategia || null,
       })
       .select('*, fonte_agua(nome_fonte)')
       .single()
@@ -370,11 +361,8 @@ export function Importacao() {
     setEstrategiasList([])
     setFiles({
       arq_mod: '',
-      arq_perdas: '',
-      arq_demanda: '',
       arq_capex_estrategias: '',
-      arq_capex_perdas: '',
-      arq_opex: '',
+      arq_opex_estrategia: '',
     })
   }
 
@@ -383,11 +371,8 @@ export function Importacao() {
     setEditingModelo({
       id_mod: m.id_mod,
       arq_mod: m.arq_mod || '',
-      arq_perdas: m.arq_perdas || '',
-      arq_demanda: m.arq_demanda || '',
       arq_capex_estrategias: m.arq_capex_estrategias || '',
-      arq_capex_perdas: m.arq_capex_perdas || '',
-      arq_opex: m.arq_opex || '',
+      arq_opex_estrategia: m.arq_opex_estrategia || '',
     })
   }
 
@@ -570,16 +555,15 @@ export function Importacao() {
 
         // ── Etapa 1: Leitura dos CSVs principais ───────────────────────────
         avancar(`Lendo arquivos do modelo ${mod.fonte_agua?.nome_fonte ?? id_mod}...`)
-        const [mD, pD, dD, ceD, cpD, oD] = await Promise.all([
+        // Por modelo: volume captado e CAPEX/OPEX das estratégias. Demanda,
+        // perdas, OPEX, CAPEX e CAPEX de perdas vêm dos arquivos do sistema.
+        const [mD, ceD, oeD] = await Promise.all([
           fetchCSV(mod.arq_mod, 'volume_captado'),
-          fetchCSV(mod.arq_perdas, 'perdas'),
-          fetchCSV(mod.arq_demanda, 'demanda'),
           fetchCSV(mod.arq_capex_estrategias, 'capex_estrategia'),
-          fetchCSV(mod.arq_capex_perdas, 'capex_perdas'),
-          fetchCSV(mod.arq_opex, 'opex'),
+          fetchCSV(mod.arq_opex_estrategia, 'opex_estrategia'),
         ])
 
-        const allTempos = new Set([...mD, ...pD, ...dD, ...ceD, ...cpD, ...oD].map((d) => d.tempo))
+        const allTempos = new Set([...mD, ...ceD, ...oeD].map((d) => d.tempo))
         if (allTempos.size === 0) throw new Error('Sem dados nos arquivos principais')
 
         const { data: simRow } = await supabase
@@ -599,11 +583,13 @@ export function Importacao() {
           id_fonte: mod.id_fonte,
           tempo: t,
           volume_captado: mD.find((d) => d.tempo === t)?.valor ?? 0,
-          perdas: pD.find((d) => d.tempo === t)?.valor ?? 0,
-          demanda: dD.find((d) => d.tempo === t)?.valor ?? 0,
           capex_estrategia: ceD.find((d) => d.tempo === t)?.valor ?? 0,
-          capex_perdas: cpD.find((d) => d.tempo === t)?.valor ?? 0,
-          opex: oD.find((d) => d.tempo === t)?.valor ?? 0,
+          opex_estrategia: oeD.find((d) => d.tempo === t)?.valor ?? 0,
+          // Colunas antigas, agora do sistema: limpas para não confundir
+          perdas: null,
+          demanda: null,
+          capex_perdas: null,
+          opex: null,
           cenarios: mod.cenario,
           estrategias: mod.estrategia,
         }))
@@ -671,16 +657,16 @@ const FILE_COLS: {
     label: string
   }[] = [
     { key: 'arq_mod', label: 'Modelo' },
-    { key: 'arq_perdas', label: 'Perdas' },
-    { key: 'arq_demanda', label: 'Demanda' },
     { key: 'arq_capex_estrategias', label: 'CAPEX Est.' },
-    { key: 'arq_capex_perdas', label: 'CAPEX Per.' },
-    { key: 'arq_opex', label: 'OPEX' },
+    { key: 'arq_opex_estrategia', label: 'OPEX Est.' },
   ]
 
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-6 pb-20">
+      {/* ── Arquivos do sistema (todas as fontes) ── */}
+      <ArquivosSistema />
+
       {/* ── QUADRO 1: Cenários, Estratégias e Indicadores ── */}
       <Card>
         <CardHeader>
@@ -857,7 +843,7 @@ const FILE_COLS: {
       {/* ── QUADRO 2: Seleção de arquivos ── */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-sm">Seleção de arquivos para importação</CardTitle>
+          <CardTitle className="text-sm">Seleção de arquivos do modelo (por fonte)</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FileSelectDialog
@@ -866,30 +852,19 @@ const FILE_COLS: {
             onChange={(v) => setFiles((p) => ({ ...p, arq_mod: v }))}
           />
           <FileSelectDialog
-            label="Arquivo de Perdas"
-            value={files.arq_perdas}
-            onChange={(v) => setFiles((p) => ({ ...p, arq_perdas: v }))}
-          />
-          <FileSelectDialog
-            label="Arquivo de Demanda"
-            value={files.arq_demanda}
-            onChange={(v) => setFiles((p) => ({ ...p, arq_demanda: v }))}
-          />
-          <FileSelectDialog
             label="Arquivo de CAPEX Estratégias"
             value={files.arq_capex_estrategias}
             onChange={(v) => setFiles((p) => ({ ...p, arq_capex_estrategias: v }))}
           />
           <FileSelectDialog
-            label="Arquivo de CAPEX Perdas"
-            value={files.arq_capex_perdas}
-            onChange={(v) => setFiles((p) => ({ ...p, arq_capex_perdas: v }))}
+            label="Arquivo de OPEX Estratégias"
+            value={files.arq_opex_estrategia}
+            onChange={(v) => setFiles((p) => ({ ...p, arq_opex_estrategia: v }))}
           />
-          <FileSelectDialog
-            label="Arquivo de OPEX"
-            value={files.arq_opex}
-            onChange={(v) => setFiles((p) => ({ ...p, arq_opex: v }))}
-          />
+          <p className="col-span-full text-xs text-muted-foreground">
+            Demanda, perdas, OPEX, CAPEX e CAPEX de perdas valem para todas as fontes e são cadastrados no bloco
+            "Arquivos do sistema", acima.
+          </p>
 
           <div className="col-span-full mt-2">
             <Button onClick={handleSaveModel}>Salvar Configuração</Button>

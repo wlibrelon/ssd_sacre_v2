@@ -639,8 +639,54 @@ export type Database = {
         }
         Relationships: []
       }
+      arquivos_sistema: {
+        Row: {
+          id: number
+          tipo: string
+          descricao: string
+          arquivo: string
+          coluna: string
+          meses: number | null
+          primeiro: string | null
+          ultimo: string | null
+          importado_em: string | null
+          criado_at: string | null
+        }
+        Insert: {
+          id?: number
+          tipo: string
+          descricao: string
+          arquivo: string
+          coluna: string
+          meses?: number | null
+          primeiro?: string | null
+          ultimo?: string | null
+          importado_em?: string | null
+          criado_at?: string | null
+        }
+        Update: {
+          id?: number
+          tipo?: string
+          descricao?: string
+          arquivo?: string
+          coluna?: string
+          meses?: number | null
+          primeiro?: string | null
+          ultimo?: string | null
+          importado_em?: string | null
+          criado_at?: string | null
+        }
+        Relationships: []
+      }
+      dados_sistema: {
+        Row: { id_arquivo: number; tempo: string; valor: number | null }
+        Insert: { id_arquivo: number; tempo: string; valor?: number | null }
+        Update: { id_arquivo?: number; tempo?: string; valor?: number | null }
+        Relationships: []
+      }
       dados_simulacao: {
         Row: {
+          opex_estrategia: number | null
           capex_estrategia: number | null
           capex_perdas: number | null
           cenarios: Json | null
@@ -659,6 +705,7 @@ export type Database = {
           volume_captado: number | null
         }
         Insert: {
+          opex_estrategia?: number | null
           capex_estrategia?: number | null
           capex_perdas?: number | null
           cenarios?: Json | null
@@ -677,6 +724,7 @@ export type Database = {
           volume_captado?: number | null
         }
         Update: {
+          opex_estrategia?: number | null
           capex_estrategia?: number | null
           capex_perdas?: number | null
           cenarios?: Json | null
@@ -1118,6 +1166,7 @@ export type Database = {
       }
       modelos: {
         Row: {
+          arq_opex_estrategia: string | null
           importado_em: string | null
           arq_capex_estrategias: string | null
           arq_capex_perdas: string | null
@@ -1132,6 +1181,7 @@ export type Database = {
           id_mod: number
         }
         Insert: {
+          arq_opex_estrategia?: string | null
           importado_em?: string | null
           arq_capex_estrategias?: string | null
           arq_capex_perdas?: string | null
@@ -1146,6 +1196,7 @@ export type Database = {
           id_mod?: number
         }
         Update: {
+          arq_opex_estrategia?: string | null
           importado_em?: string | null
           arq_capex_estrategias?: string | null
           arq_capex_perdas?: string | null
@@ -1627,6 +1678,13 @@ export type Database = {
       }
       simulacao_usuario: {
         Row: {
+          demanda_modo: string
+          perdas_modo: string
+          id_arq_demanda: number | null
+          id_arq_perdas: number | null
+          id_arq_opex: number | null
+          id_arq_capex: number | null
+          id_arq_capex_perdas: number | null
           ano_fim: number | null
           ano_inicio: number | null
           atualizado_at: string | null
@@ -1636,6 +1694,13 @@ export type Database = {
           id_usuario: string
         }
         Insert: {
+          demanda_modo?: string
+          perdas_modo?: string
+          id_arq_demanda?: number | null
+          id_arq_perdas?: number | null
+          id_arq_opex?: number | null
+          id_arq_capex?: number | null
+          id_arq_capex_perdas?: number | null
           ano_fim?: number | null
           ano_inicio?: number | null
           atualizado_at?: string | null
@@ -1645,6 +1710,13 @@ export type Database = {
           id_usuario: string
         }
         Update: {
+          demanda_modo?: string
+          perdas_modo?: string
+          id_arq_demanda?: number | null
+          id_arq_perdas?: number | null
+          id_arq_opex?: number | null
+          id_arq_capex?: number | null
+          id_arq_capex_perdas?: number | null
           ano_fim?: number | null
           ano_inicio?: number | null
           atualizado_at?: string | null
@@ -1919,6 +1991,10 @@ export type Database = {
       }
     }
     Functions: {
+      uso_arquivo_sistema: {
+        Args: { p_id: number }
+        Returns: number
+      }
       gravar_simulacao: {
         Args: {
           p_descricao: string | null

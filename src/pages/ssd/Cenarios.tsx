@@ -20,6 +20,13 @@ import {
 import { ComparacoesSimulacoes } from './components/simulacoes/ComparacoesSimulacoes'
 import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components/simulacoes/tipos'
 import { FluxoSimulacao } from './components/FluxoSimulacao'
+import {
+  carregarSerieSistema,
+  listarArquivosSistema,
+  rotuloArquivo,
+  type ArquivoSistema,
+  type TipoArquivoSistema,
+} from './arquivosSistema'
 import { agregarPorTempo, calcularIndicadores, mediaComValor, serieParaGravar } from './resultadosSimulacao'
 import {
   METRICAS,
@@ -88,16 +95,13 @@ const LINE_COLORS = ['#2563eb', '#16a34a', '#dc2626', '#d97706', '#7c3aed', '#08
 const TEXTO_SELECAO_SIMULACAO =
   'Selecione as fontes de água que farão parte da simulação, combinando cenários (climáticos, ocupação da terra e outros) ou de demanda com estratégias de intervenção. Cada combinação corresponde a um conjunto de dados previamente importado na base. Só é possível adicionar combinações que já possuam dados de simulação disponíveis.'
 
-const TEXTO_PARAMETROS_SISTEMA =
-  'Defina os limiares que classificam a segurança hídrica da região e escolha se a demanda e as perdas serão calculadas pelo sistema ou lidas dos dados importados.'
-
 const TEXTO_INDICE_SEGURANCA =
   'O Índice de Segurança Hídrica é a razão entre o volume distribuído e a demanda, de 0 a 1 (1 = demanda totalmente atendida). Esse índice auxilia a avaliar o desempenho do sistema de abastecimento de água. Os limiares definem as faixas que classificam cada mês da simulação. Devem obedecer à ordem Alerta > Crise > Colapso.'
 
 const TEXTO_DEMANDA_AUTOMATICA =
-  'A demanda de cada mês é calculada pelo sistema: a população inicial cresce a cada ano conforme o cenário de demanda e é multiplicada pelo consumo per capita do cenário de consumo. Desmarcada, são usados os valores de demanda importados.'
+  'A demanda de cada mês é calculada pelo sistema: a população inicial cresce a cada ano conforme o cenário de demanda e é multiplicada pelo consumo per capita do cenário de consumo.'
 const TEXTO_PERDAS_AUTOMATICAS =
-  'O percentual de perdas é calculado pelo sistema: mantém-se no valor inicial até o início da redução e, a partir dele, diminui de forma linear até a meta do cenário de perdas no fim do período simulado. Desmarcada, são usados os valores de perdas importados.'
+  'O percentual de perdas é calculado pelo sistema: mantém-se no valor inicial até o início da redução e, a partir dele, diminui de forma linear até a meta do cenário de perdas no fim do período simulado.'
 
 // ── Textos de ajuda exibidos abaixo dos campos da aba "Parâmetros da simulação" ──
 const AJUDA_POP_INICIAL = 'População atendida no início do período simulado.'
@@ -111,6 +115,47 @@ const AJUDA_TAXA_DESCONTO =
 const AJUDA_LIMIAR_COLAPSO = 'Abaixo deste valor: Colapso.'
 
 type StatusSeg = 'seguro' | 'alerta' | 'crise' | 'colapso'
+
+// Escolhas próprias de cada usuário (tabela simulacao_usuario)
+type Escolhas = {
+  id_cd: number | null
+  id_cc: number | null
+  id_cp: number | null
+  demanda_modo: 'calculada' | 'importada'
+  id_arq_demanda: number | null
+  perdas_modo: 'calculada' | 'importada'
+  id_arq_perdas: number | null
+  id_arq_opex: number | null
+  id_arq_capex: number | null
+  id_arq_capex_perdas: number | null
+}
+const ESCOLHAS_VAZIAS: Escolhas = {
+  id_cd: null,
+  id_cc: null,
+  id_cp: null,
+  demanda_modo: 'calculada',
+  id_arq_demanda: null,
+  perdas_modo: 'calculada',
+  id_arq_perdas: null,
+  id_arq_opex: null,
+  id_arq_capex: null,
+  id_arq_capex_perdas: null,
+}
+
+// Rótulo de um cenário de demanda, consumo ou perdas: o nome, se houver; senão
+// um rótulo gerado pelo valor (o nome e a descrição são opcionais).
+function rotuloCenario(tipo: 'demanda' | 'consumo' | 'perdas', c: any): string {
+  const n = (v: any, d = 2) =>
+    v === null || v === undefined ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: d })
+  const nome =
+    tipo === 'demanda' ? c?.nome_cenario_demanda : tipo === 'consumo' ? c?.nome_cenario_consumo : c?.nome_cenario_perdas
+  if (nome && String(nome).trim()) return String(nome).trim()
+  return tipo === 'demanda'
+    ? `Crescimento de ${n(c?.percentual)} % a.a.`
+    : tipo === 'consumo'
+      ? `Consumo de ${n(c?.vol_hab, 1)} L/hab./dia`
+      : `Meta de ${n(c?.percentual)} %`
+}
 
 type SelecaoCenario = {
   id: string
@@ -405,6 +450,123 @@ function DescricaoCenario({ item }: { item?: any }) {
   return <p className="text-xs text-muted-foreground -mt-1">{item.descricao}</p>
 }
 
+// ── Selos "geral" / "sua escolha" (aba Parâmetros da simulação) ──
+function SeloGeral() {
+  return (
+    <span
+      className="inline-block rounded border border-slate-300 bg-slate-50 px-1.5 py-0 text-[10px] font-medium text-slate-600"
+      title="Vale para todos os usuários; passa a valer depois de Salvar Configuração"
+    >
+      geral
+    </span>
+  )
+}
+function SeloSua() {
+  return (
+    <span
+      className="inline-block rounded border border-primary/30 bg-primary/5 px-1.5 py-0 text-[10px] font-medium text-primary"
+      title="Vale só para você; gravado automaticamente"
+    >
+      sua escolha
+    </span>
+  )
+}
+
+/** Botões de opção "calculada" / "importada" (demanda e perdas) */
+function EscolhaModo({
+  nome,
+  valor,
+  rotulos,
+  importadaDisponivel,
+  semArquivo,
+  onChange,
+}: {
+  nome: string
+  valor: 'calculada' | 'importada'
+  rotulos: [string, string]
+  importadaDisponivel: boolean
+  semArquivo: string
+  onChange: (m: 'calculada' | 'importada') => void
+}) {
+  return (
+    <div className="space-y-1">
+      <div className="flex flex-wrap gap-4" role="radiogroup">
+        {(['calculada', 'importada'] as const).map((m, k) => {
+          const desabilitada = m === 'importada' && !importadaDisponivel && valor !== 'importada'
+          return (
+            <label
+              key={m}
+              className={`flex items-center gap-2 text-sm ${desabilitada ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+            >
+              <input
+                type="radio"
+                name={nome}
+                value={m}
+                checked={valor === m}
+                disabled={desabilitada}
+                onChange={() => onChange(m)}
+                className="h-4 w-4 accent-[hsl(var(--primary))]"
+              />
+              {rotulos[k]}
+            </label>
+          )
+        })}
+      </div>
+      {!importadaDisponivel && <p className="text-[11px] text-muted-foreground">{semArquivo}</p>}
+    </div>
+  )
+}
+
+/** Lista de arquivos do sistema de um tipo, com resumo e aviso de cobertura */
+function EscolhaArquivo({
+  rotulo,
+  arquivos,
+  valor,
+  anoInicio,
+  anoFim,
+  permiteNenhum = false,
+  onChange,
+}: {
+  rotulo: string
+  arquivos: ArquivoSistema[]
+  valor: number | null
+  anoInicio?: string | number
+  anoFim?: string | number
+  permiteNenhum?: boolean
+  onChange: (id: number | null) => void
+}) {
+  const sel = arquivos.find((a) => a.id === valor)
+  const ini = anoInicio ? `${anoInicio}/01` : null
+  const fim = anoFim ? `${anoFim}/12` : null
+  const naoCobre =
+    !!sel && !!sel.primeiro && !!sel.ultimo && ((ini && sel.primeiro > ini) || (fim && sel.ultimo < fim))
+  return (
+    <div className="space-y-1">
+      <label className="text-xs font-semibold text-muted-foreground">{rotulo}</label>
+      <NativeSelect
+        className="w-full"
+        options={arquivos.map((a) => ({ value: a.id, label: rotuloArquivo(a) }))}
+        value={valor ?? ''}
+        onChange={(v: any) => onChange(v === '' || v === null ? null : parseInt(v))}
+        placeholder={permiteNenhum ? 'Nenhum' : 'Escolha o arquivo…'}
+      />
+      {arquivos.length === 0 && (
+        <p className="text-[11px] text-muted-foreground">Nenhum arquivo deste tipo importado.</p>
+      )}
+      {sel && (
+        <p className="text-[11px] text-muted-foreground">
+          {sel.descricao} · {sel.primeiro} a {sel.ultimo} ({sel.meses} meses)
+        </p>
+      )}
+      {naoCobre && (
+        <p className="text-[11px] font-medium text-amber-700">
+          O arquivo não cobre todo o período da simulação ({anoInicio}–{anoFim}); os meses sem dado entram com 0.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function SimField({
   label,
   field,
@@ -415,6 +577,7 @@ function SimField({
   max,
   step,
   ajuda,
+  selo,
 }: {
   label: string
   field: string
@@ -425,10 +588,15 @@ function SimField({
   max?: number
   step?: number
   ajuda?: string
+  /** Selo opcional ao lado do rótulo ("geral" / "sua escolha") */
+  selo?: React.ReactNode
 }) {
   return (
     <div className="space-y-1">
-      <label className="text-xs font-semibold text-muted-foreground">{label}</label>
+      <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+        {label}
+        {selo}
+      </label>
       <Input
         type={type}
         min={min}
@@ -456,28 +624,6 @@ function SimField({
       />
       {ajuda && <p className="text-xs text-muted-foreground">{ajuda}</p>}
     </div>
-  )
-}
-
-function SimToggle({
-  label,
-  field,
-  simEdit,
-  setSimEdit,
-}: {
-  label: string
-  field: string
-  simEdit: any
-  setSimEdit: React.Dispatch<React.SetStateAction<any>>
-}) {
-  return (
-    <label className="flex items-center gap-2 cursor-pointer">
-      <Checkbox
-        checked={!!simEdit?.[field]}
-        onCheckedChange={(v) => setSimEdit((prev: any) => ({ ...prev, [field]: !!v }))}
-      />
-      <span className="text-sm">{label}</span>
-    </label>
   )
 }
 
@@ -570,12 +716,19 @@ export default function Cenarios() {
   // ── Escolhas próprias do usuário: cenários de demanda, consumo e perdas e o
   // período. Ficam em simulacao_usuario e não alteram a configuração geral.
   const [usuarioId, setUsuarioId] = useState<string | null>(null)
-  const [escolhas, setEscolhas] = useState<{ id_cd: number | null; id_cc: number | null; id_cp: number | null }>({
-    id_cd: null,
-    id_cc: null,
-    id_cp: null,
-  })
+  // Também são do usuário: o modo da demanda e das perdas (calculada pelo
+  // sistema ou importada de um arquivo do sistema) e os arquivos do sistema
+  // escolhidos (demanda, perdas, OPEX, CAPEX e CAPEX de perdas).
+  const [escolhas, setEscolhas] = useState<Escolhas>(ESCOLHAS_VAZIAS)
   const [escolhasCarregadas, setEscolhasCarregadas] = useState(false)
+  const [arquivosSistema, setArquivosSistema] = useState<ArquivoSistema[]>([])
+  useEffect(() => {
+    listarArquivosSistema()
+      .then(setArquivosSistema)
+      .catch((e) => console.warn('[Cenarios] arquivos do sistema:', e?.message ?? e))
+  }, [])
+  const arquivosDoTipo = (t: TipoArquivoSistema) => arquivosSistema.filter((a) => a.tipo === t && a.importado_em)
+  const arquivoPorId = (id: number | null) => (id == null ? undefined : arquivosSistema.find((a) => a.id === id))
 
   // ── Simulações gravadas ─────────────────────────────────────────────────────
   const [simulacoes, setSimulacoes] = useState<SimulacaoGravada[]>([])
@@ -751,6 +904,13 @@ export default function Cenarios() {
         id_cd: row ? row.id_cd : (simObj.id_cd ?? null),
         id_cc: row ? row.id_cc : (simObj.id_cc ?? null),
         id_cp: row ? row.id_cp : (simObj.id_cp ?? null),
+        demanda_modo: row?.demanda_modo === 'importada' ? 'importada' : 'calculada',
+        id_arq_demanda: row?.id_arq_demanda ?? null,
+        perdas_modo: row?.perdas_modo === 'importada' ? 'importada' : 'calculada',
+        id_arq_perdas: row?.id_arq_perdas ?? null,
+        id_arq_opex: row?.id_arq_opex ?? null,
+        id_arq_capex: row?.id_arq_capex ?? null,
+        id_arq_capex_perdas: row?.id_arq_capex_perdas ?? null,
       })
       if (row && (row.ano_inicio || row.ano_fim))
         setFilters((f: any) => ({ ...f, ano_inicio: row.ano_inicio ?? undefined, ano_fim: row.ano_fim ?? undefined }))
@@ -1049,7 +1209,7 @@ export default function Cenarios() {
       let rowPerdas = row.perdas || 0
       let populacao_calculada = 0
       const tIdx = tempos.indexOf(row.tempo)
-      if (sim?.demanda_auto && cd && cc) {
+      if (escolhas.demanda_modo === 'calculada' && cd && cc) {
         const ano_inicial = parseInt((tempos[0] || '0').split(/[-/]/)[0])
         const row_ano = parseInt((row.tempo || '0').split(/[-/]/)[0])
         const popAtual = pop_inicial * Math.pow(1 + perc_demanda / 100, row_ano - ano_inicial)
@@ -1058,7 +1218,7 @@ export default function Cenarios() {
         // Conversão: L/hab./dia × dias do mês ÷ 1000 = m³/hab./mês.
         rowDemanda = popAtual * ((vol_hab * diasNoMes(row.tempo)) / 1000)
       }
-      if (sim?.perdas_auto && cp) {
+      if (escolhas.perdas_modo === 'calculada' && cp) {
         if (startPerdasIdx === -1 || tIdx <= startPerdasIdx) {
           rowPerdas = perc_inicial_perdas
         } else {
@@ -1116,70 +1276,11 @@ export default function Cenarios() {
 
     if (allRows.length === 0) return []
 
-    const [{ data: capexAcao }, { data: acoesFonte }, { data: capexPerdas }, { data: opexData }] =
-      await Promise.all([
-        supabase.from('capex_acao').select('*'),
-        supabase.from('acoes_fonte').select('*'),
-        supabase.from('capex_perdas').select('*'),
-        supabase.from('opex').select('*'),
-      ])
-
-    const capexAcaoMap: Record<string, number> = {}
-    if (capexAcao && acoesFonte) {
-      capexAcao.forEach((ca) => {
-        acoesFonte
-          .filter((a) => a.id_acao === ca.id_acao)
-          .forEach((a) => {
-            const key = `${(ca.tempo || '').replace(/\//g, '-')}_${a.id_fonte}`
-            capexAcaoMap[key] = (capexAcaoMap[key] || 0) + (ca.capex || 0)
-          })
-      })
-    }
-
-    const capexPerdasMap: Record<string, number> = {}
-    capexPerdas?.forEach((cp) => {
-      if (cp.tempo) {
-        const k = cp.tempo.replace(/\//g, '-')
-        capexPerdasMap[k] = (capexPerdasMap[k] || 0) + (cp.capex || 0)
-      }
-    })
-
-    const opexMap: Record<string, number> = {}
-    opexData?.forEach((op) => {
-      if (op.tempo) {
-        const k = op.tempo.replace(/\//g, '-')
-        opexMap[k] = (opexMap[k] || 0) + (op.opex || 0)
-      }
-    })
-
-    // CAPEX/OPEX: o valor importado do CSV do modelo é o padrão; as tabelas de
-    // referência (capex_acao/acoes_fonte, capex_perdas, opex) só o substituem
-    // nos meses em que têm valor. O resultado é usado apenas nesta execução —
-    // nada é regravado em dados_simulacao (antes, meses sem referência eram
-    // gravados como 0, apagando o CAPEX/OPEX importado).
-    const temValor = (mapa: Record<string, number>, chave: string) =>
-      Object.prototype.hasOwnProperty.call(mapa, chave)
-    // OPEX é somado entre as fontes; a tabela de referência "opex" é um total
-    // mensal (sem fonte), então entra numa só linha do mês e zera as demais —
-    // assim o total do mês é o valor da tabela.
-    const opexJaAplicado = new Set<string>()
-    const dsUpdated = allRows.map((row) => {
-      const tNorm = row.tempo ? row.tempo.replace(/\//g, '-') : ''
-      const chaveAcao = `${tNorm}_${row.id_fonte}`
-      let opex = row.opex
-      if (temValor(opexMap, tNorm)) {
-        opex = opexJaAplicado.has(tNorm) ? 0 : opexMap[tNorm]
-        opexJaAplicado.add(tNorm)
-      }
-      return {
-        ...row,
-        capex_estrategia: temValor(capexAcaoMap, chaveAcao) ? capexAcaoMap[chaveAcao] : row.capex_estrategia,
-        capex_perdas: temValor(capexPerdasMap, tNorm) ? capexPerdasMap[tNorm] : row.capex_perdas,
-        opex,
-      }
-    })
-
-    return dsUpdated
+    // CAPEX e OPEX das estratégias vêm de cada modelo; demanda, perdas, OPEX,
+    // CAPEX e CAPEX de perdas vêm dos arquivos do sistema escolhidos pelo
+    // usuário (aplicados em handleSimulate). As antigas tabelas de referência
+    // (capex_acao, capex_perdas, opex) não são mais usadas.
+    return allRows
   }
 
   const handleSimulate = async () => {
@@ -1206,7 +1307,51 @@ export default function Cenarios() {
       return
     }
 
-    if (simObj?.demanda_auto || simObj?.perdas_auto) {
+    // ── Arquivos do sistema escolhidos pelo usuário ──
+    // Cada série é a mesma para todas as linhas (fontes) do mês. Meses que o
+    // arquivo não cobre ficam com 0 (e um aviso).
+    const seriesSistema: Partial<Record<'demanda' | 'perdas' | 'opex' | 'capex' | 'capex_perdas', Record<string, number>>> = {}
+    try {
+      const pedir: [keyof typeof seriesSistema, number | null][] = [
+        ['demanda', escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null],
+        ['perdas', escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null],
+        ['opex', escolhas.id_arq_opex],
+        ['capex', escolhas.id_arq_capex],
+        ['capex_perdas', escolhas.id_arq_capex_perdas],
+      ]
+      await Promise.all(
+        pedir
+          .filter(([, id]) => id != null)
+          .map(async ([chave, id]) => {
+            seriesSistema[chave] = await carregarSerieSistema(id as number)
+          }),
+      )
+    } catch (e: any) {
+      toast.error(`Erro ao carregar os arquivos do sistema: ${e?.message ?? e}`)
+      setLoading(false)
+      return
+    }
+    const temposExec = Array.from(new Set(resData.map((r: any) => r.tempo))) as string[]
+    const semCobertura = (Object.entries(seriesSistema) as [string, Record<string, number>][])
+      .filter(([, mapa]) => temposExec.some((t) => !(t in mapa)))
+      .map(([chave]) => ({ demanda: 'demanda', perdas: 'perdas', opex: 'OPEX', capex: 'CAPEX', capex_perdas: 'CAPEX de perdas' })[chave])
+    if (semCobertura.length > 0)
+      toast.warning(
+        `Os arquivos de ${semCobertura.join(', ')} não cobrem todo o período simulado; os meses sem dado entram com 0.`,
+        { duration: 8000 },
+      )
+    resData = resData.map((row: any) => ({
+      ...row,
+      demanda: seriesSistema.demanda ? (seriesSistema.demanda[row.tempo] ?? 0) : 0,
+      perdas: seriesSistema.perdas ? (seriesSistema.perdas[row.tempo] ?? 0) : 0,
+      capex_perdas: seriesSistema.capex_perdas ? (seriesSistema.capex_perdas[row.tempo] ?? 0) : 0,
+      capex_sistema: seriesSistema.capex ? (seriesSistema.capex[row.tempo] ?? 0) : 0,
+      opex_sistema: seriesSistema.opex ? (seriesSistema.opex[row.tempo] ?? 0) : 0,
+      opex_estrategia: Number(row.opex_estrategia) || 0,
+    }))
+
+    // Demanda e perdas calculadas pelo sistema (quando é esse o modo escolhido)
+    if (escolhas.demanda_modo === 'calculada' || escolhas.perdas_modo === 'calculada') {
       const cd = cenario_demanda.find((c: any) => c.id_cd === escolhas.id_cd)
       const cc = cenario_consumo.find((c: any) => c.id_cc === escolhas.id_cc)
       const cp = cenario_perdas.find((c: any) => c.id_cp === escolhas.id_cp)
@@ -1218,10 +1363,13 @@ export default function Cenarios() {
       const perdas_percentual = row.perdas || 0
       const volume_distribuido = volume_captado * (1 - perdas_percentual / 100)
       const demanda = row.demanda || 0
-      const capex = (row.capex_estrategia || 0) + (row.capex_perdas || 0)
+      // Por fonte (aba Dados por Fonte): só os custos das estratégias da fonte.
+      // Os totais (com os custos do sistema) saem de agregarPorTempo.
+      const capex = row.capex_estrategia || 0
       return {
         ...row,
         capex,
+        opex: row.opex_estrategia || 0,
         volume_distribuido,
         distribuicao_total: volume_distribuido,
         deficit: demanda - volume_distribuido,
@@ -1340,14 +1488,26 @@ export default function Cenarios() {
         globais: Object.fromEntries(PARAMETROS_GERAIS.map((p) => [p.campo, simObj?.[p.campo] ?? null])),
         cenarios: {
           id_cd: escolhas.id_cd,
-          nome_cd: cdSel?.nome_cenario_demanda ?? null,
+          nome_cd: cdSel?.nome_cenario_demanda?.trim() || null,
           percentual_cd: cdSel?.percentual ?? null,
           id_cc: escolhas.id_cc,
-          nome_cc: ccSel?.nome_cenario_consumo ?? null,
+          nome_cc: ccSel?.nome_cenario_consumo?.trim() || null,
           vol_hab: ccSel?.vol_hab ?? null,
           id_cp: escolhas.id_cp,
-          nome_cp: cpSel?.nome_cenario_perdas ?? null,
+          nome_cp: cpSel?.nome_cenario_perdas?.trim() || null,
           percentual_cp: cpSel?.percentual ?? null,
+          demanda_modo: escolhas.demanda_modo,
+          id_arq_demanda: escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null,
+          arq_demanda: escolhas.demanda_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_demanda)?.descricao ?? null) : null,
+          perdas_modo: escolhas.perdas_modo,
+          id_arq_perdas: escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null,
+          arq_perdas: escolhas.perdas_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_perdas)?.descricao ?? null) : null,
+          id_arq_opex: escolhas.id_arq_opex,
+          arq_opex: arquivoPorId(escolhas.id_arq_opex)?.descricao ?? null,
+          id_arq_capex: escolhas.id_arq_capex,
+          arq_capex: arquivoPorId(escolhas.id_arq_capex)?.descricao ?? null,
+          id_arq_capex_perdas: escolhas.id_arq_capex_perdas,
+          arq_capex_perdas: arquivoPorId(escolhas.id_arq_capex_perdas)?.descricao ?? null,
         },
         periodo: {
           ano_inicio: filters.ano_inicio ? Number(filters.ano_inicio) : null,
@@ -1595,7 +1755,9 @@ export default function Cenarios() {
   // Os campos de demanda/perdas reagem ao que está marcado na tela (rascunho);
   // a execução só é liberada depois de salvar, o que garante coerência.
   // Resultados refletem a configuração salva (a que foi usada na simulação)
-  const temAutomaticoSalvo = !!(simObj?.demanda_auto || simObj?.perdas_auto)
+  // A aba de projeção populacional depende da demanda calculada pelo sistema
+  // (vale o modo da última execução; antes de executar, a escolha atual)
+  const temAutomaticoSalvo = (ultimaExecucao?.parametros?.cenarios?.demanda_modo ?? escolhas.demanda_modo) === 'calculada'
 
   // Validação dos limiares: valores entre 0 e 1, em ordem Alerta > Crise > Colapso
   const erroLimiares = (() => {
@@ -1613,10 +1775,10 @@ export default function Cenarios() {
   const erroAuto = (() => {
     if (!simEdit) return null
     const vazio = (v: any) => v === '' || v === null || v === undefined
-    if (simEdit.demanda_auto && vazio(simEdit.pop_inicial))
-      return 'Demanda automática: informe a população inicial.'
-    if (simEdit.perdas_auto && (vazio(simEdit.perc_inicial_perdas) || vazio(simEdit.inicio_perdas)))
-      return 'Perdas automáticas: informe o percentual inicial e o início da redução.'
+    if (escolhas.demanda_modo === 'calculada' && vazio(simEdit.pop_inicial))
+      return 'Demanda calculada: informe a população inicial.'
+    if (escolhas.perdas_modo === 'calculada' && (vazio(simEdit.perc_inicial_perdas) || vazio(simEdit.inicio_perdas)))
+      return 'Perdas calculadas: informe o percentual inicial e o início da redução.'
     return null
   })()
   const erroParametros = erroLimiares || erroAuto
@@ -1626,10 +1788,14 @@ export default function Cenarios() {
   // automático correspondente está ligado na configuração salva.
   const erroEscolhas = (() => {
     if (!simObj) return null
-    if (simObj.demanda_auto && (!escolhas.id_cd || !escolhas.id_cc))
-      return 'Demanda automática: escolha os cenários de crescimento populacional e de consumo na aba Parâmetros da simulação.'
-    if (simObj.perdas_auto && !escolhas.id_cp)
-      return 'Perdas automáticas: escolha o cenário de meta de perdas na aba Parâmetros da simulação.'
+    if (escolhas.demanda_modo === 'calculada' && (!escolhas.id_cd || !escolhas.id_cc))
+      return 'Demanda calculada: escolha os cenários de crescimento populacional e de consumo em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.demanda_modo === 'importada' && !arquivoPorId(escolhas.id_arq_demanda))
+      return 'Demanda importada: escolha o arquivo de demanda em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.perdas_modo === 'calculada' && !escolhas.id_cp)
+      return 'Perdas calculadas: escolha o cenário de meta de perdas em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.perdas_modo === 'importada' && !arquivoPorId(escolhas.id_arq_perdas))
+      return 'Perdas importadas: escolha o arquivo de perdas em Parâmetros da simulação → Demandas e perdas.'
     return null
   })()
 
@@ -1784,7 +1950,21 @@ export default function Cenarios() {
     if (marcar.length > 0) await supabase.from('selecao_cenarios').update({ selecionado: true }).in('id', marcar)
 
     const c: any = s.parametros?.cenarios || {}
-    setEscolhas({ id_cd: c.id_cd ?? null, id_cc: c.id_cc ?? null, id_cp: c.id_cp ?? null })
+    const existe = (id: any) => (id != null && arquivosSistema.some((a) => a.id === id) ? id : null)
+    setEscolhas({
+      id_cd: c.id_cd ?? null,
+      id_cc: c.id_cc ?? null,
+      id_cp: c.id_cp ?? null,
+      // Sem o modo gravado (antes dos arquivos do sistema), vale "calculada":
+      // a demanda importada por modelo deixou de existir.
+      demanda_modo: c.demanda_modo === 'importada' && existe(c.id_arq_demanda) ? 'importada' : 'calculada',
+      id_arq_demanda: existe(c.id_arq_demanda),
+      perdas_modo: c.perdas_modo === 'importada' && existe(c.id_arq_perdas) ? 'importada' : 'calculada',
+      id_arq_perdas: existe(c.id_arq_perdas),
+      id_arq_opex: existe(c.id_arq_opex),
+      id_arq_capex: existe(c.id_arq_capex),
+      id_arq_capex_perdas: existe(c.id_arq_capex_perdas),
+    })
     const per: any = s.parametros?.periodo || {}
     setFilters((f: any) => ({ ...f, ano_inicio: per.ano_inicio ?? undefined, ano_fim: per.ano_fim ?? undefined }))
     setCarregada({ id_simulacao: s.id_simulacao, titulo: s.titulo, descricao: s.descricao, gravado_em: s.gravado_em })
@@ -2433,220 +2613,316 @@ export default function Cenarios() {
               {/* ── TAB: Parâmetros da simulação ── */}
               <TabsContent value="parametros" className="space-y-4 pt-4">
                 <p className="text-xs text-muted-foreground -mt-1 mb-2">
-                  {TEXTO_PARAMETROS_SISTEMA}
+                  Os campos marcados como <SeloGeral /> valem para todos os usuários e só passam a valer depois de
+                  "Salvar Configuração". Os marcados como <SeloSua /> valem só para você e são gravados
+                  automaticamente.
                 </p>
                 {simEdit && (
-                  <div className="space-y-4">
-                    {/* Quadro: limiares do Índice de Segurança Hídrica */}
-                    <div className="rounded-lg border p-4 space-y-4">
-                      <div>
-                        <h3 className="text-sm font-semibold text-primary">
-                          Parâmetros para índice de segurança hídrica
-                        </h3>
-                        <p className="text-xs text-muted-foreground mt-1">{TEXTO_INDICE_SEGURANCA}</p>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <SimField
-                          label="Limiar de Alerta (0–1)"
-                          field="limiar_alerta"
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          ajuda={AJUDA_LIMIAR_ALERTA}
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                        <SimField
-                          label="Limiar de Crise (0–1)"
-                          field="limiar_crise"
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          ajuda={AJUDA_LIMIAR_CRISE}
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                        <SimField
-                          label="Limiar de Colapso (0–1)"
-                          field="limiar_colapso"
-                          type="number"
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          ajuda={AJUDA_LIMIAR_COLAPSO}
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                      </div>
-                      {erroLimiares ? (
-                        <p className="text-xs text-red-600 font-medium">{erroLimiares}</p>
-                      ) : (
-                        <FaixasIndice
-                          alerta={Number(simEdit.limiar_alerta)}
-                          crise={Number(simEdit.limiar_crise)}
-                          colapso={Number(simEdit.limiar_colapso)}
-                        />
-                      )}
-                    </div>
+                  <Tabs defaultValue="demandas_perdas" className="w-full">
+                    <TabsList className="flex-wrap h-auto">
+                      {(
+                        [
+                          ['demandas_perdas', 'Demandas e perdas', ['pop_inicial', 'perc_inicial_perdas', 'inicio_perdas']],
+                          ['custos', 'CAPEX e OPEX', ['taxa_desconto']],
+                          ['seguranca', 'Segurança hídrica', ['limiar_alerta', 'limiar_crise', 'limiar_colapso']],
+                        ] as [string, string, string[]][]
+                      ).map(([v, rotulo, campos]) => {
+                        const norm = (x: any) => (x === null || x === undefined ? '' : String(x))
+                        const alterada = !!simObj && campos.some((c) => norm(simEdit[c]) !== norm(simObj[c]))
+                        return (
+                          <TabsTrigger key={v} value={v} className="gap-1.5">
+                            {rotulo}
+                            {alterada && (
+                              <span
+                                className="inline-block h-2 w-2 rounded-full bg-amber-500"
+                                title="Alterações não salvas nesta aba"
+                              />
+                            )}
+                          </TabsTrigger>
+                        )
+                      })}
+                    </TabsList>
 
-                    {/* Quadros lado a lado: Demanda automática | Perdas automáticas */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="rounded-lg border p-4 space-y-3">
-                        <SimToggle
-                          label="Demanda automática"
-                          field="demanda_auto"
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                        <p className="text-xs text-muted-foreground">{TEXTO_DEMANDA_AUTOMATICA}</p>
-                        {simEdit.demanda_auto && (
-                          <div className="space-y-3 pt-3 border-t">
-                            <SimField
-                              label="População Inicial (hab.)"
-                              field="pop_inicial"
-                              type="number"
-                              ajuda={AJUDA_POP_INICIAL}
-                              simEdit={simEdit}
-                              setSimEdit={setSimEdit}
-                            />
-                            <div className="space-y-1">
-                              <label className="text-xs font-semibold text-muted-foreground">
-                                Cenário de crescimento populacional (% a.a.)
-                                <span className="ml-1 font-normal text-[10px] text-primary">· sua escolha</span>
-                              </label>
-                              <NativeSelect
-                                className="w-full"
-                                options={cenario_demanda.map((o: any) => ({
-                                  value: o.id_cd,
-                                  label: `${o.nome_cenario_demanda} (${fmtNum(o.percentual)} % a.a.)`,
-                                }))}
-                                value={escolhas.id_cd ?? ''}
-                                onChange={(v: any) =>
-                                  setEscolhas((prev) => ({
-                                    ...prev,
-                                    id_cd: v === '' || v === null ? null : parseInt(v),
-                                  }))
-                                }
-                                placeholder="Cenário Demanda"
-                              />
-                              <DescricaoCenario
-                                item={cenario_demanda.find(
-                                  (o: any) => String(o.id_cd) === String(escolhas.id_cd),
-                                )}
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-xs font-semibold text-muted-foreground">
-                                Cenário de consumo per capita (L/hab./dia)
-                                <span className="ml-1 font-normal text-[10px] text-primary">· sua escolha</span>
-                              </label>
-                              <NativeSelect
-                                className="w-full"
-                                options={cenario_consumo.map((o: any) => ({
-                                  value: o.id_cc,
-                                  label: `${o.nome_cenario_consumo} (${fmtNum(o.vol_hab)} L/hab./dia)`,
-                                }))}
-                                value={escolhas.id_cc ?? ''}
-                                onChange={(v: any) =>
-                                  setEscolhas((prev) => ({
-                                    ...prev,
-                                    id_cc: v === '' || v === null ? null : parseInt(v),
-                                  }))
-                                }
-                                placeholder="Cenário Consumo"
-                              />
-                              <DescricaoCenario
-                                item={cenario_consumo.find(
-                                  (o: any) => String(o.id_cc) === String(escolhas.id_cc),
-                                )}
-                              />
-                            </div>
+                    {/* ── Demandas e perdas ── */}
+                    <TabsContent value="demandas_perdas" className="pt-4">
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {/* Demanda */}
+                        <div className="rounded-lg border p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-primary">Demanda</h3>
+                            <SeloSua />
                           </div>
-                        )}
-                      </div>
-
-                      <div className="rounded-lg border p-4 space-y-3">
-                        <SimToggle
-                          label="Perdas automáticas"
-                          field="perdas_auto"
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                        <p className="text-xs text-muted-foreground">{TEXTO_PERDAS_AUTOMATICAS}</p>
-                        {simEdit.perdas_auto && (
-                          <div className="space-y-3 pt-3 border-t">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <EscolhaModo
+                            nome="demanda_modo"
+                            valor={escolhas.demanda_modo}
+                            rotulos={['Demanda calculada', 'Demanda importada']}
+                            importadaDisponivel={arquivosDoTipo('demanda').length > 0}
+                            semArquivo="Nenhum arquivo de demanda importado — cadastre em Configurações → Construção de modelos → Arquivos do sistema."
+                            onChange={(m) => setEscolhas((p) => ({ ...p, demanda_modo: m }))}
+                          />
+                          {escolhas.demanda_modo === 'calculada' ? (
+                            <div className="space-y-3 pt-3 border-t">
+                              <p className="text-xs text-muted-foreground">{TEXTO_DEMANDA_AUTOMATICA}</p>
                               <SimField
-                                label="Perc. Inicial de Perdas (%)"
-                                field="perc_inicial_perdas"
+                                label="População Inicial (hab.)"
+                                field="pop_inicial"
                                 type="number"
-                                ajuda={AJUDA_PERC_INICIAL_PERDAS}
+                                ajuda={AJUDA_POP_INICIAL}
+                                selo={<SeloGeral />}
                                 simEdit={simEdit}
                                 setSimEdit={setSimEdit}
                               />
-                              <SimField
-                                label="Início da Redução de Perdas"
-                                field="inicio_perdas"
-                                type="text"
-                                ajuda={AJUDA_INICIO_PERDAS}
-                                simEdit={simEdit}
-                                setSimEdit={setSimEdit}
-                              />
+                              <div className="space-y-1">
+                                <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                                  Cenário de crescimento populacional (% a.a.) <SeloSua />
+                                </label>
+                                <NativeSelect
+                                  className="w-full"
+                                  options={cenario_demanda.map((o: any) => ({
+                                    value: o.id_cd,
+                                    label: o.nome_cenario_demanda?.trim()
+                                      ? `${o.nome_cenario_demanda} (${fmtNum(o.percentual)} % a.a.)`
+                                      : rotuloCenario('demanda', o),
+                                  }))}
+                                  value={escolhas.id_cd ?? ''}
+                                  onChange={(v: any) =>
+                                    setEscolhas((prev) => ({ ...prev, id_cd: v === '' || v === null ? null : parseInt(v) }))
+                                  }
+                                  placeholder="Cenário Demanda"
+                                />
+                                <DescricaoCenario
+                                  item={cenario_demanda.find((o: any) => String(o.id_cd) === String(escolhas.id_cd))}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                                  Cenário de consumo per capita (L/hab./dia) <SeloSua />
+                                </label>
+                                <NativeSelect
+                                  className="w-full"
+                                  options={cenario_consumo.map((o: any) => ({
+                                    value: o.id_cc,
+                                    label: o.nome_cenario_consumo?.trim()
+                                      ? `${o.nome_cenario_consumo} (${fmtNum(o.vol_hab)} L/hab./dia)`
+                                      : rotuloCenario('consumo', o),
+                                  }))}
+                                  value={escolhas.id_cc ?? ''}
+                                  onChange={(v: any) =>
+                                    setEscolhas((prev) => ({ ...prev, id_cc: v === '' || v === null ? null : parseInt(v) }))
+                                  }
+                                  placeholder="Cenário Consumo"
+                                />
+                                <DescricaoCenario
+                                  item={cenario_consumo.find((o: any) => String(o.id_cc) === String(escolhas.id_cc))}
+                                />
+                              </div>
                             </div>
-                            <div className="space-y-1">
-                              <label className="text-xs font-semibold text-muted-foreground">
-                                Cenário de meta de perdas (%)
-                                <span className="ml-1 font-normal text-[10px] text-primary">· sua escolha</span>
-                              </label>
-                              <NativeSelect
-                                className="w-full"
-                                options={cenario_perdas.map((o: any) => ({
-                                  value: o.id_cp,
-                                  label: `${o.nome_cenario_perdas} (${fmtNum(o.percentual)} %)`,
-                                }))}
-                                value={escolhas.id_cp ?? ''}
-                                onChange={(v: any) =>
-                                  setEscolhas((prev) => ({
-                                    ...prev,
-                                    id_cp: v === '' || v === null ? null : parseInt(v),
-                                  }))
-                                }
-                                placeholder="Cenário Perdas"
-                              />
-                              <DescricaoCenario
-                                item={cenario_perdas.find(
-                                  (o: any) => String(o.id_cp) === String(escolhas.id_cp),
-                                )}
-                              />
-                            </div>
+                          ) : (
+                            <EscolhaArquivo
+                              rotulo="Arquivo de demanda"
+                              arquivos={arquivosDoTipo('demanda')}
+                              valor={escolhas.id_arq_demanda}
+                              anoInicio={filters.ano_inicio}
+                              anoFim={filters.ano_fim}
+                              onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_demanda: id }))}
+                            />
+                          )}
+                        </div>
+
+                        {/* Perdas */}
+                        <div className="rounded-lg border p-4 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-primary">Perdas</h3>
+                            <SeloSua />
                           </div>
+                          <EscolhaModo
+                            nome="perdas_modo"
+                            valor={escolhas.perdas_modo}
+                            rotulos={['Perdas calculadas', 'Perdas importadas']}
+                            importadaDisponivel={arquivosDoTipo('perdas').length > 0}
+                            semArquivo="Nenhum arquivo de perdas importado — cadastre em Configurações → Construção de modelos → Arquivos do sistema."
+                            onChange={(m) => setEscolhas((p) => ({ ...p, perdas_modo: m }))}
+                          />
+                          {escolhas.perdas_modo === 'calculada' ? (
+                            <div className="space-y-3 pt-3 border-t">
+                              <p className="text-xs text-muted-foreground">{TEXTO_PERDAS_AUTOMATICAS}</p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <SimField
+                                  label="Perc. Inicial de Perdas (%)"
+                                  field="perc_inicial_perdas"
+                                  type="number"
+                                  ajuda={AJUDA_PERC_INICIAL_PERDAS}
+                                  selo={<SeloGeral />}
+                                  simEdit={simEdit}
+                                  setSimEdit={setSimEdit}
+                                />
+                                <SimField
+                                  label="Início da Redução de Perdas"
+                                  field="inicio_perdas"
+                                  type="text"
+                                  ajuda={AJUDA_INICIO_PERDAS}
+                                  selo={<SeloGeral />}
+                                  simEdit={simEdit}
+                                  setSimEdit={setSimEdit}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                                  Cenário de meta de perdas (%) <SeloSua />
+                                </label>
+                                <NativeSelect
+                                  className="w-full"
+                                  options={cenario_perdas.map((o: any) => ({
+                                    value: o.id_cp,
+                                    label: o.nome_cenario_perdas?.trim()
+                                      ? `${o.nome_cenario_perdas} (${fmtNum(o.percentual)} %)`
+                                      : rotuloCenario('perdas', o),
+                                  }))}
+                                  value={escolhas.id_cp ?? ''}
+                                  onChange={(v: any) =>
+                                    setEscolhas((prev) => ({ ...prev, id_cp: v === '' || v === null ? null : parseInt(v) }))
+                                  }
+                                  placeholder="Cenário Perdas"
+                                />
+                                <DescricaoCenario
+                                  item={cenario_perdas.find((o: any) => String(o.id_cp) === String(escolhas.id_cp))}
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <EscolhaArquivo
+                              rotulo="Arquivo de perdas"
+                              arquivos={arquivosDoTipo('perdas')}
+                              valor={escolhas.id_arq_perdas}
+                              anoInicio={filters.ano_inicio}
+                              anoFim={filters.ano_fim}
+                              onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_perdas: id }))}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </TabsContent>
+
+                    {/* ── CAPEX e OPEX ── */}
+                    <TabsContent value="custos" className="pt-4 space-y-4">
+                      <div className="rounded-lg border p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-primary">Custos do sistema</h3>
+                          <SeloSua />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Arquivos que valem para todas as fontes. Escolha "Nenhum" para simular sem aquele custo. O CAPEX e
+                          o OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre.
+                        </p>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <EscolhaArquivo
+                            rotulo="CAPEX do sistema"
+                            arquivos={arquivosDoTipo('capex')}
+                            valor={escolhas.id_arq_capex}
+                            anoInicio={filters.ano_inicio}
+                            anoFim={filters.ano_fim}
+                            permiteNenhum
+                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_capex: id }))}
+                          />
+                          <EscolhaArquivo
+                            rotulo="CAPEX de perdas"
+                            arquivos={arquivosDoTipo('capex_perdas')}
+                            valor={escolhas.id_arq_capex_perdas}
+                            anoInicio={filters.ano_inicio}
+                            anoFim={filters.ano_fim}
+                            permiteNenhum
+                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_capex_perdas: id }))}
+                          />
+                          <EscolhaArquivo
+                            rotulo="OPEX do sistema"
+                            arquivos={arquivosDoTipo('opex')}
+                            valor={escolhas.id_arq_opex}
+                            anoInicio={filters.ano_inicio}
+                            anoFim={filters.ano_fim}
+                            permiteNenhum
+                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_opex: id }))}
+                          />
+                        </div>
+                      </div>
+                      <div className="rounded-lg border p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-primary">Parâmetros financeiros</h3>
+                          <SeloGeral />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <SimField
+                            label="Taxa de desconto (% a.a.)"
+                            field="taxa_desconto"
+                            type="number"
+                            min={0}
+                            step={0.1}
+                            ajuda={AJUDA_TAXA_DESCONTO}
+                            simEdit={simEdit}
+                            setSimEdit={setSimEdit}
+                          />
+                        </div>
+                      </div>
+                    </TabsContent>
+
+                    {/* ── Segurança hídrica ── */}
+                    <TabsContent value="seguranca" className="pt-4">
+                      <div className="rounded-lg border p-4 space-y-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h3 className="text-sm font-semibold text-primary">
+                              Parâmetros para índice de segurança hídrica
+                            </h3>
+                            <p className="text-xs text-muted-foreground mt-1">{TEXTO_INDICE_SEGURANCA}</p>
+                          </div>
+                          <SeloGeral />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                          <SimField
+                            label="Limiar de Alerta (0–1)"
+                            field="limiar_alerta"
+                            type="number"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            ajuda={AJUDA_LIMIAR_ALERTA}
+                            simEdit={simEdit}
+                            setSimEdit={setSimEdit}
+                          />
+                          <SimField
+                            label="Limiar de Crise (0–1)"
+                            field="limiar_crise"
+                            type="number"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            ajuda={AJUDA_LIMIAR_CRISE}
+                            simEdit={simEdit}
+                            setSimEdit={setSimEdit}
+                          />
+                          <SimField
+                            label="Limiar de Colapso (0–1)"
+                            field="limiar_colapso"
+                            type="number"
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            ajuda={AJUDA_LIMIAR_COLAPSO}
+                            simEdit={simEdit}
+                            setSimEdit={setSimEdit}
+                          />
+                        </div>
+                        {erroLimiares ? (
+                          <p className="text-xs text-red-600 font-medium">{erroLimiares}</p>
+                        ) : (
+                          <FaixasIndice
+                            alerta={Number(simEdit.limiar_alerta)}
+                            crise={Number(simEdit.limiar_crise)}
+                            colapso={Number(simEdit.limiar_colapso)}
+                          />
                         )}
                       </div>
-                    </div>
-
-                    {/* Quadro: parâmetros financeiros */}
-                    <div className="rounded-lg border p-4 space-y-3">
-                      <h3 className="text-sm font-semibold text-primary">Parâmetros financeiros</h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <SimField
-                          label="Taxa de desconto (% a.a.)"
-                          field="taxa_desconto"
-                          type="number"
-                          min={0}
-                          step={0.1}
-                          ajuda={AJUDA_TAXA_DESCONTO}
-                          simEdit={simEdit}
-                          setSimEdit={setSimEdit}
-                        />
-                      </div>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      Os campos marcados como "sua escolha" (cenários de demanda, consumo e perdas) valem só para você e
-                      são gravados automaticamente. Os demais parâmetros são gerais e valem para todos os usuários.
-                    </p>
-                  </div>
+                    </TabsContent>
+                  </Tabs>
                 )}
               </TabsContent>
 
@@ -3374,15 +3650,15 @@ export default function Cenarios() {
                           simObj={simObj}
                           cenarioDemanda={cdObj}
                           cenarioConsumo={ccObj}
-                          nomeCenarioDemanda={cdObj?.nome_cenario_demanda}
-                          nomeCenarioConsumo={ccObj?.nome_cenario_consumo}
+                          nomeCenarioDemanda={cdObj ? rotuloCenario('demanda', cdObj) : undefined}
+                          nomeCenarioConsumo={ccObj ? rotuloCenario('consumo', ccObj) : undefined}
                         />
                       )
                     })()
                   ) : (
                     <p className="text-xs text-muted-foreground py-4 text-center">
-                      Ative "Demanda automática" ou "Perdas automáticas" para visualizar a projeção
-                      populacional.
+                      A projeção populacional aparece quando a demanda é calculada pelo sistema (Parâmetros da
+                      simulação → Demandas e perdas → "Demanda calculada").
                     </p>
                   )}
                 </TabsContent>

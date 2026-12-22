@@ -10,12 +10,13 @@
 //                           sem o dado não puxa a média para baixo) — mesma
 //                           definição usada no Índice de Segurança Hídrica
 //   índice                : min(1, distribuído ÷ demanda)
-//   CAPEX                 : CAPEX das estratégias (somado entre fontes, média
-//                           das linhas de uma mesma fonte) + CAPEX de perdas
-//                           (regional: média das linhas que têm valor)
-//   OPEX                  : de cada fonte — somado entre fontes (média das
-//                           linhas de uma mesma fonte), como o CAPEX das
-//                           estratégias
+//   CAPEX                 : CAPEX das estratégias (de cada fonte: somado entre
+//                           fontes, média das linhas de uma mesma fonte) +
+//                           CAPEX do sistema + CAPEX de perdas (do sistema:
+//                           média das linhas que têm valor — todas as linhas
+//                           trazem o mesmo valor do arquivo do sistema)
+//   OPEX                  : OPEX das estratégias (de cada fonte, como o CAPEX
+//                           das estratégias) + OPEX do sistema (do sistema)
 
 export type MesSimulacao = {
   tempo: string
@@ -63,7 +64,12 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         0,
       )
       const capexPerdas = mediaComValor(linhas.map((r) => num(r.capex_perdas)))
-      const opex = Object.values(porFonte).reduce((s, ls) => s + media(ls.map((r) => num(r.opex))), 0)
+      const capexSistema = mediaComValor(linhas.map((r) => num(r.capex_sistema)))
+      const opexEstrategias = Object.values(porFonte).reduce(
+        (s, ls) => s + media(ls.map((r) => num(r.opex_estrategia))),
+        0,
+      )
+      const opexSistema = mediaComValor(linhas.map((r) => num(r.opex_sistema)))
       const captadoPorFonte: Record<string, number> = {}
       Object.entries(porFonte).forEach(([f, ls]) => {
         captadoPorFonte[f] = ls.reduce((s, r) => s + num(r.volume_captado), 0)
@@ -76,8 +82,8 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         demanda,
         saldo: distribuido - demanda,
         indice: demanda > 0 ? Math.min(1, distribuido / demanda) : 1,
-        capex: capexEstrategias + capexPerdas,
-        opex,
+        capex: capexEstrategias + capexSistema + capexPerdas,
+        opex: opexEstrategias + opexSistema,
         perdas: media(linhas.map((r) => num(r.perdas))),
         populacao: pop ? Number(pop) : null,
         captadoPorFonte,
