@@ -649,13 +649,28 @@ export default function Cenarios() {
   const [modelosCadastrados, setModelosCadastrados] = useState<
     { id_mod: number; id_fonte: number; cenario: string[]; estrategia: string[] }[]
   >([])
-  useEffect(() => {
+  // Recarregada ao abrir a tela, ao voltar para a aba do navegador e ao
+  // adicionar uma fonte — um modelo criado depois de abrir a tela (ex.: em
+  // Configurações) aparecia sem ID até recarregar a página.
+  const carregarModelosCadastrados = useCallback(() => {
     supabase
       .from('modelos')
       .select('id_mod, id_fonte, cenario, estrategia')
       .order('id_mod')
       .then(({ data }) => setModelosCadastrados((data as any[]) || []))
   }, [])
+  useEffect(() => {
+    carregarModelosCadastrados()
+    const aoVoltar = () => {
+      if (document.visibilityState === 'visible') carregarModelosCadastrados()
+    }
+    window.addEventListener('focus', carregarModelosCadastrados)
+    document.addEventListener('visibilitychange', aoVoltar)
+    return () => {
+      window.removeEventListener('focus', carregarModelosCadastrados)
+      document.removeEventListener('visibilitychange', aoVoltar)
+    }
+  }, [carregarModelosCadastrados])
   const idsModelos = (idFonte: number, cenarios: string[], estrategias: string[]) =>
     modelosCadastrados
       .filter(
@@ -800,13 +815,19 @@ export default function Cenarios() {
       .eq('id_fonte', Number(idFonte))
       .then(({ data }) => {
         if (!ativo) return
-        setModelosFonte(
-          ((data as any[]) || []).map((m) => ({
-            id_mod: m.id_mod,
-            cenario: Array.isArray(m.cenario) ? m.cenario.map(String) : [],
-            estrategia: Array.isArray(m.estrategia) ? m.estrategia.map(String) : [],
-            comDados: !!m.importado_em,
-          })),
+        const lista = ((data as any[]) || []).map((m) => ({
+          id_mod: m.id_mod,
+          cenario: Array.isArray(m.cenario) ? m.cenario.map(String) : [],
+          estrategia: Array.isArray(m.estrategia) ? m.estrategia.map(String) : [],
+          comDados: !!m.importado_em,
+        }))
+        setModelosFonte(lista)
+        // Mantém os IDs da tabela de modelos em dia com os modelos desta fonte
+        setModelosCadastrados((prev) =>
+          [
+            ...prev.filter((m) => m.id_fonte !== Number(idFonte)),
+            ...lista.map((m) => ({ id_mod: m.id_mod, id_fonte: Number(idFonte), cenario: m.cenario, estrategia: m.estrategia })),
+          ].sort((a, b) => a.id_mod - b.id_mod),
         )
         setCarregandoModelosFonte(false)
       })
@@ -1054,6 +1075,7 @@ export default function Cenarios() {
       setIdC('')
       setIdAcao('')
       fetchSelecoes()
+      carregarModelosCadastrados()
     }
   }
 
@@ -2117,6 +2139,12 @@ export default function Cenarios() {
                                   <table className="w-full text-xs">
                                     <thead className="bg-slate-100">
                                       <tr>
+                                        <th
+                                          className="px-3 py-2 text-left font-semibold text-slate-600 w-14"
+                                          title="Identificador do modelo cadastrado (Construção de modelos para simulação)"
+                                        >
+                                          ID
+                                        </th>
                                         <th className="px-3 py-2 text-left font-semibold text-slate-600">Cenários</th>
                                         <th className="px-3 py-2 text-left font-semibold text-slate-600">
                                           Estratégias
@@ -2143,6 +2171,17 @@ export default function Cenarios() {
                                               ativa ? 'bg-primary/5 outline outline-1 outline-primary' : ''
                                             }`}
                                           >
+                                            <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">
+                                              {modelosComDados
+                                                .filter(
+                                                  (x) =>
+                                                    conjunto(x.cenario) === conjunto(m.cenario) &&
+                                                    conjunto(x.estrategia) === conjunto(m.estrategia),
+                                                )
+                                                .map((x) => x.id_mod)
+                                                .sort((a, b) => a - b)
+                                                .join(', ')}
+                                            </td>
                                             <td className="px-3 py-2">
                                               {chips(m.cenario, 'bg-blue-50 border-blue-200 text-blue-700')}
                                             </td>
