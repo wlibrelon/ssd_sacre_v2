@@ -2661,7 +2661,7 @@ export default function Cenarios() {
                             valor={escolhas.demanda_modo}
                             rotulos={['Demanda calculada', 'Demanda importada']}
                             importadaDisponivel={arquivosDoTipo('demanda').length > 0}
-                            semArquivo="Nenhum arquivo de demanda importado — cadastre em Configurações → Construção de modelos → Arquivos do sistema."
+                            semArquivo="Nenhum arquivo de demanda importado — cadastre em Configurações → Dados do sistema para simulação."
                             onChange={(m) => setEscolhas((p) => ({ ...p, demanda_modo: m }))}
                           />
                           {escolhas.demanda_modo === 'calculada' ? (
@@ -2762,7 +2762,7 @@ export default function Cenarios() {
                             valor={escolhas.perdas_modo}
                             rotulos={['Perdas calculadas', 'Perdas importadas']}
                             importadaDisponivel={arquivosDoTipo('perdas').length > 0}
-                            semArquivo="Nenhum arquivo de perdas importado — cadastre em Configurações → Construção de modelos → Arquivos do sistema."
+                            semArquivo="Nenhum arquivo de perdas importado — cadastre em Configurações → Dados do sistema para simulação."
                             onChange={(m) => setEscolhas((p) => ({ ...p, perdas_modo: m }))}
                           />
                           {escolhas.perdas_modo === 'calculada' ? (

@@ -31,7 +31,6 @@ import {
   Activity,
 } from 'lucide-react'
 import { IndicadoresModeloDialog } from './IndicadoresModeloDialog'
-import { ArquivosSistema } from './ArquivosSistema'
 import { normalizarTempo } from '../indicadoresSimulacao'
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -671,9 +670,6 @@ const FILE_COLS: {
   // ── Render ───────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-6 pb-20">
-      {/* ── Arquivos do sistema (todas as fontes) ── */}
-      <ArquivosSistema />
-
       {/* ── QUADRO 1: Cenários, Estratégias e Indicadores ── */}
       <Card>
         <CardHeader>
@@ -870,7 +866,7 @@ const FILE_COLS: {
           />
           <p className="col-span-full text-xs text-muted-foreground">
             Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para todas as fontes e são cadastrados no
-            bloco "Arquivos do sistema", acima. Qualquer outro CAPEX deve entrar no arquivo de CAPEX Estratégias.
+            bloco "Dados do sistema para simulação". Qualquer outro CAPEX deve entrar no arquivo de CAPEX Estratégias.
           </p>
 
           <div className="col-span-full mt-2">

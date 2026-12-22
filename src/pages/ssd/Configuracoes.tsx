@@ -4,6 +4,7 @@ import { Grupo2 } from './components/Grupo2'
 import { Grupo4 } from './components/Grupo4'
 import { GrupoUpload } from './components/GrupoUpload'
 import { Importacao } from './components/Importacao'
+import { ArquivosSistema } from './components/ArquivosSistema'
 import { GrupoMapas } from './components/mapa/GrupoMapas'
 import {
   Accordion,
@@ -89,6 +90,17 @@ export default function Configuracoes() {
           <AccordionContent className="pt-2 pb-6">
             <ErrorBoundary>
               <GrupoUpload />
+            </ErrorBoundary>
+          </AccordionContent>
+        </AccordionItem>
+
+        <AccordionItem value="dados_sistema" className="border rounded-lg px-4 bg-white shadow-sm">
+          <AccordionTrigger className="text-xl font-bold hover:no-underline text-left">
+            Dados do sistema para simulação
+          </AccordionTrigger>
+          <AccordionContent className="pt-2 pb-6">
+            <ErrorBoundary>
+              <ArquivosSistema />
             </ErrorBoundary>
           </AccordionContent>
         </AccordionItem>

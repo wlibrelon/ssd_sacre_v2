@@ -7,7 +7,6 @@ import { supabase } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Pencil, RefreshCw, Trash2, Check, X } from 'lucide-react'
 import { FileSelectDialog, lerNumero } from './Importacao'
 import { normalizarTempo } from '../indicadoresSimulacao'
@@ -227,9 +226,7 @@ export function ArquivosSistema() {
       : null
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-sm">Arquivos do sistema (todas as fontes)</CardTitle>
+    <div className="space-y-4">
         {/* Texto explicativo comentado (2026-12-22) — o usuário vai propor um novo texto.
         <p className="text-xs text-muted-foreground">
           Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para o sistema inteiro, não para uma fonte (qualquer
@@ -241,8 +238,6 @@ export function ArquivosSistema() {
           atendida e o custo por habitante.
         </p>
         */}
-      </CardHeader>
-      <CardContent className="space-y-4">
         {/* Novo arquivo */}
         <div className="rounded-lg border bg-slate-50 p-3 space-y-3">
           <h4 className="text-xs font-semibold text-slate-700">Adicionar arquivo</h4>
@@ -319,10 +314,14 @@ export function ArquivosSistema() {
           </div>
         </div>
 
-        {/* Lista */}
-        <div className="border rounded-md overflow-x-auto">
+        {/* Lista: rolagem interna (cerca de 8 linhas visíveis), cabeçalho fixo */}
+        <div className="flex items-center justify-between">
+          <h4 className="text-xs font-semibold text-slate-700">Arquivos cadastrados</h4>
+          <span className="text-xs text-muted-foreground">{lista.length} arquivo(s)</span>
+        </div>
+        <div className="border rounded-md overflow-auto max-h-[320px]">
           <table className="w-full text-xs">
-            <thead className="bg-slate-100">
+            <thead className="bg-slate-100 sticky top-0 z-10">
               <tr>
                 <th className="px-3 py-2 text-left font-semibold text-slate-600 w-10">ID</th>
                 <th className="px-3 py-2 text-left font-semibold text-slate-600">Tipo</th>
@@ -349,9 +348,9 @@ export function ArquivosSistema() {
               )}
               {lista.map((a) => (
                 <tr key={a.id}>
-                  <td className="px-3 py-2 font-mono text-slate-500">{a.id}</td>
-                  <td className="px-3 py-2 whitespace-nowrap">{nomeTipoArquivo(a.tipo)}</td>
-                  <td className="px-3 py-2 min-w-[220px]">
+                  <td className="px-3 py-1 font-mono text-slate-500">{a.id}</td>
+                  <td className="px-3 py-1 whitespace-nowrap">{nomeTipoArquivo(a.tipo)}</td>
+                  <td className="px-3 py-1 min-w-[220px]">
                     {editando?.id === a.id ? (
                       <div className="flex items-center gap-1">
                         <Input
@@ -371,7 +370,7 @@ export function ArquivosSistema() {
                       <span className="font-medium text-slate-700">{a.descricao}</span>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-1">
                     <span className="block font-mono text-[10px] text-slate-500 truncate max-w-[240px]" title={a.arquivo}>
                       {a.arquivo.split('/').pop()}
                     </span>
@@ -380,7 +379,7 @@ export function ArquivosSistema() {
                       {a.tipo === 'demanda' && (a.coluna_pop ? ` · população: ${a.coluna_pop}` : ' · sem população')}
                     </span>
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="px-3 py-1 whitespace-nowrap">
                     {a.importado_em ? (
                       <>
                         <span className="text-emerald-700">
@@ -392,7 +391,7 @@ export function ArquivosSistema() {
                       <span className="text-amber-700">não importado</span>
                     )}
                   </td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-1">
                     <div className="flex items-center justify-end gap-1">
                       <button
                         type="button"
@@ -429,7 +428,6 @@ export function ArquivosSistema() {
           </table>
         </div>
         {ocupado && <p className="text-xs font-medium text-amber-700">{ocupado}</p>}
-      </CardContent>
-    </Card>
+    </div>
   )
 }
