@@ -646,6 +646,7 @@ export type Database = {
           descricao: string
           arquivo: string
           coluna: string
+          coluna_pop: string | null
           meses: number | null
           primeiro: string | null
           ultimo: string | null
@@ -658,6 +659,7 @@ export type Database = {
           descricao: string
           arquivo: string
           coluna: string
+          coluna_pop?: string | null
           meses?: number | null
           primeiro?: string | null
           ultimo?: string | null
@@ -670,6 +672,7 @@ export type Database = {
           descricao?: string
           arquivo?: string
           coluna?: string
+          coluna_pop?: string | null
           meses?: number | null
           primeiro?: string | null
           ultimo?: string | null
@@ -679,9 +682,9 @@ export type Database = {
         Relationships: []
       }
       dados_sistema: {
-        Row: { id_arquivo: number; tempo: string; valor: number | null }
-        Insert: { id_arquivo: number; tempo: string; valor?: number | null }
-        Update: { id_arquivo?: number; tempo?: string; valor?: number | null }
+        Row: { id_arquivo: number; tempo: string; valor: number | null; populacao: number | null }
+        Insert: { id_arquivo: number; tempo: string; valor?: number | null; populacao?: number | null }
+        Update: { id_arquivo?: number; tempo?: string; valor?: number | null; populacao?: number | null }
         Relationships: []
       }
       dados_simulacao: {

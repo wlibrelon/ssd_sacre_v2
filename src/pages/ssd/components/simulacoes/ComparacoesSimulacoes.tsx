@@ -122,9 +122,18 @@ export function ComparacoesSimulacoes({
   }, [simulacoes, taxaVpl])
 
   /** Valor de um indicador; o VPL usa a taxa escolhida acima. */
-  const valor = (s: SimulacaoGravada, indicador: string) =>
-    indicador === 'vpl_custos' ? (vplPorSimulacao.get(s.id_simulacao) ?? null) : valorDe(s, indicador)
-  const nomeIndicador = (d: DefIndicador) => (d.codigo === 'vpl_custos' ? `${d.nome} — ${taxaFmt} % a.a.` : d.nome)
+  const valor = (s: SimulacaoGravada, indicador: string) => {
+    if (indicador === 'vpl_custos') return vplPorSimulacao.get(s.id_simulacao) ?? null
+    // Custo por habitante acompanha a taxa do VPL escolhida aqui
+    if (indicador === 'custo_hab') {
+      const vpl = vplPorSimulacao.get(s.id_simulacao)
+      const pop = valorDe(s, 'populacao_media')
+      return vpl != null && pop ? vpl / pop : null
+    }
+    return valorDe(s, indicador)
+  }
+  const nomeIndicador = (d: DefIndicador) =>
+    d.codigo === 'vpl_custos' || d.codigo === 'custo_hab' ? `${d.nome} — ${taxaFmt} % a.a.` : d.nome
 
   // ── Indicadores para simulação (cadastro) ─────────────────────────────────
   // As simulações gravam as sete métricas de cada indicador; a métrica e o
@@ -267,9 +276,10 @@ export function ComparacoesSimulacoes({
     const linhas = incluidos.map((c) => {
       const conf = cfg(c)
       const valores = simulacoes.map((s) => valorCriterio(s, c))
-      // Indicador para simulação que falta em alguma simulação não entra na
-      // pontuação (as simulações não seriam comparáveis nesse critério).
-      const faltando = c.extra ? valores.filter((v) => v === null).length : 0
+      // Critério sem valor em alguma simulação não entra na pontuação (as
+      // simulações não seriam comparáveis nele) — ex.: indicador para simulação
+      // ausente, ou indicador de população em simulação sem população.
+      const faltando = valores.filter((v) => v === null).length
       return {
         def: c,
         valores,
@@ -504,7 +514,7 @@ export function ComparacoesSimulacoes({
               return c.nome_cc ? `${c.nome_cc} (${fmtNum(c.vol_hab, 1)} L/hab./dia)` : `${fmtNum(c.vol_hab, 1)} L/hab./dia`
             })}
           />
-          {DESCRITIVOS.filter((d) => d.codigo.startsWith('populacao')).map((d) => (
+          {DESCRITIVOS.filter((d) => d.codigo.startsWith('populacao') || d.codigo.startsWith('consumo_pc')).map((d) => (
             <Linha key={d.codigo} rotulo={d.nome} celulas={simulacoes.map((s) => formatar(valorDe(s, d.codigo), d.formato))} />
           ))}
           <Linha secao rotulo="Perdas" />

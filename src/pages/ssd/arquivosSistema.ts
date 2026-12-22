@@ -21,6 +21,7 @@ export type ArquivoSistema = {
   descricao: string
   arquivo: string
   coluna: string
+  coluna_pop: string | null
   meses: number | null
   primeiro: string | null
   ultimo: string | null
@@ -30,7 +31,7 @@ export type ArquivoSistema = {
 export async function listarArquivosSistema(): Promise<ArquivoSistema[]> {
   const { data, error } = await supabase
     .from('arquivos_sistema')
-    .select('id, tipo, descricao, arquivo, coluna, meses, primeiro, ultimo, importado_em')
+    .select('id, tipo, descricao, arquivo, coluna, coluna_pop, meses, primeiro, ultimo, importado_em')
     .order('tipo')
     .order('descricao')
   if (error) throw error
@@ -52,6 +53,27 @@ export async function carregarSerieSistema(idArquivo: number): Promise<Record<st
     if (error) throw error
     ;((data as any[]) || []).forEach((r) => {
       if (r.valor !== null && r.valor !== undefined && Number.isFinite(Number(r.valor))) mapa[r.tempo] = Number(r.valor)
+    })
+    if (!data || data.length < pagina) break
+  }
+  return mapa
+}
+
+/** População (hab.) de um arquivo de demanda, como mapa tempo → população. */
+export async function carregarPopulacaoSistema(idArquivo: number): Promise<Record<string, number>> {
+  const mapa: Record<string, number> = {}
+  const pagina = 1000
+  for (let de = 0; ; de += pagina) {
+    const { data, error } = await supabase
+      .from('dados_sistema')
+      .select('tempo, populacao')
+      .eq('id_arquivo', idArquivo)
+      .not('populacao', 'is', null)
+      .order('tempo')
+      .range(de, de + pagina - 1)
+    if (error) throw error
+    ;((data as any[]) || []).forEach((r) => {
+      if (Number.isFinite(Number(r.populacao)) && Number(r.populacao) > 0) mapa[r.tempo] = Number(r.populacao)
     })
     if (!data || data.length < pagina) break
   }

@@ -17,6 +17,14 @@
 //                           trazem o mesmo valor do arquivo do sistema)
 //   OPEX                  : OPEX das estratégias (de cada fonte, como o CAPEX
 //                           das estratégias) + OPEX do sistema (do sistema)
+//   população             : calculada (demanda calculada) ou do arquivo de
+//                           demanda importada (coluna de população); null se não há
+//   consumo per capita    : demanda ÷ população, em L/hab./dia (dias reais do
+//                           mês); nos indicadores e no gráfico, média do ano —
+//                           assim não oscila com o tamanho do mês (arquivos
+//                           calculados com 30,4 dias por mês, por exemplo)
+//   população não atendida: (1 − índice) × população — habitantes equivalentes
+//                           sem atendimento no mês
 
 export type MesSimulacao = {
   tempo: string
@@ -29,6 +37,10 @@ export type MesSimulacao = {
   opex: number
   perdas: number // % médio no mês
   populacao: number | null
+  /** Consumo per capita resultante (L/hab./dia) = demanda ÷ população */
+  consumoPc: number | null
+  /** População não atendida (hab.) = (1 − índice) × população */
+  naoAtendida: number | null
   captadoPorFonte: Record<string, number>
 }
 
@@ -36,6 +48,30 @@ const media = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.leng
 /** Média só dos valores diferentes de zero (variáveis regionais) */
 export const mediaComValor = (v: number[]) => media(v.filter((x) => x !== 0))
 const num = (v: any) => (v === null || v === undefined || Number.isNaN(Number(v)) ? 0 : Number(v))
+
+/** Dias do mês de um tempo AAAA/MM (ou AAAA-MM); 30 se não reconhecido */
+export function diasDoMes(tempo: string): number {
+  const [a, m] = (tempo || '').split(/[-/]/).map((x) => parseInt(x))
+  return a && m ? new Date(a, m, 0).getDate() : 30
+}
+
+export const anoDe = (tempo: string) => (tempo || '').slice(0, 4)
+
+/** Consumo per capita médio de cada ano (L/hab./dia): Σ demanda ÷ Σ (população × dias) */
+export function consumoPcAnual(meses: MesSimulacao[]): Record<string, number> {
+  const acc: Record<string, { dem: number; popDias: number }> = {}
+  meses.forEach((m) => {
+    if (!m.populacao || m.demanda <= 0) return
+    const a = (acc[anoDe(m.tempo)] ||= { dem: 0, popDias: 0 })
+    a.dem += m.demanda * 1000
+    a.popDias += m.populacao * diasDoMes(m.tempo)
+  })
+  const out: Record<string, number> = {}
+  Object.entries(acc).forEach(([ano, a]) => {
+    if (a.popDias > 0) out[ano] = a.dem / a.popDias
+  })
+  return out
+}
 
 export function agregarPorTempo(rows: any[]): MesSimulacao[] {
   const porTempo: Record<string, any[]> = {}
@@ -75,17 +111,21 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         captadoPorFonte[f] = ls.reduce((s, r) => s + num(r.volume_captado), 0)
       })
       const pop = linhas.find((r) => num(r.populacao_calculada) > 0)?.populacao_calculada
+      const populacao = pop ? Number(pop) : null
+      const indice = demanda > 0 ? Math.min(1, distribuido / demanda) : 1
       return {
         tempo,
         captado,
         distribuido,
         demanda,
         saldo: distribuido - demanda,
-        indice: demanda > 0 ? Math.min(1, distribuido / demanda) : 1,
+        indice,
         capex: capexEstrategias + capexSistema + capexPerdas,
         opex: opexEstrategias + opexSistema,
         perdas: media(linhas.map((r) => num(r.perdas))),
-        populacao: pop ? Number(pop) : null,
+        populacao,
+        consumoPc: populacao && demanda > 0 ? (demanda * 1000) / populacao / diasDoMes(tempo) : null,
+        naoAtendida: populacao ? (1 - indice) * populacao : null,
         captadoPorFonte,
       }
     })
@@ -100,7 +140,7 @@ export function valorPresente(valores: number[], taxaAnualPct: number | null | u
 }
 
 // ── Catálogo de indicadores ─────────────────────────────────────────────────
-export type Formato = 'vol' | 'volTotal' | 'meses' | 'indice' | 'pct' | 'brl' | 'brlM3' | 'hab'
+export type Formato = 'vol' | 'volTotal' | 'meses' | 'indice' | 'pct' | 'brl' | 'brlM3' | 'hab' | 'habMes' | 'brlHab' | 'lhd'
 export type DefIndicador = {
   codigo: string
   nome: string
@@ -125,12 +165,19 @@ export const INDICADORES: DefIndicador[] = [
   { codigo: 'opex_total', nome: 'OPEX (total)', formato: 'brl', naMatriz: true },
   { codigo: 'custo_m3', nome: 'Custo por m³ distribuído', formato: 'brlM3', naMatriz: true },
   { codigo: 'vpl_custos', nome: 'Valor presente dos custos (VPL)', formato: 'brl', naMatriz: true },
+  // Dependem da população (demanda calculada ou arquivo de demanda com população)
+  { codigo: 'pop_nao_atendida_max', nome: 'Maior população não atendida', formato: 'hab', naMatriz: true },
+  { codigo: 'pop_nao_atendida_acum', nome: 'População não atendida acumulada', formato: 'habMes', naMatriz: true },
+  { codigo: 'custo_hab', nome: 'Custo por habitante (VPL ÷ população média)', formato: 'brlHab', naMatriz: true },
 ]
 
 /** Indicadores descritivos (parâmetros resultantes), exibidos na comparação de parâmetros */
 export const DESCRITIVOS: DefIndicador[] = [
   { codigo: 'populacao_inicial', nome: 'População inicial', formato: 'hab', naMatriz: false },
   { codigo: 'populacao_final', nome: 'População final', formato: 'hab', naMatriz: false },
+  { codigo: 'populacao_media', nome: 'População média', formato: 'hab', naMatriz: false },
+  { codigo: 'consumo_pc_inicial', nome: 'Consumo per capita inicial', formato: 'lhd', naMatriz: false },
+  { codigo: 'consumo_pc_final', nome: 'Consumo per capita final', formato: 'lhd', naMatriz: false },
   { codigo: 'perdas_inicial', nome: 'Perdas iniciais', formato: 'pct', naMatriz: false },
   { codigo: 'perdas_final', nome: 'Perdas finais', formato: 'pct', naMatriz: false },
   { codigo: 'meses_total', nome: 'Total de meses', formato: 'meses', naMatriz: false },
@@ -156,6 +203,12 @@ export function formatar(valor: number | null | undefined, formato: Formato): st
       return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 4 })
     case 'hab':
       return `${n(valor)} hab.`
+    case 'habMes':
+      return `${n(valor)} hab.·mês`
+    case 'brlHab':
+      return `${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 2 })}/hab.`
+    case 'lhd':
+      return `${n(valor, 1)} L/hab./dia`
   }
 }
 
@@ -211,6 +264,20 @@ export function calcularIndicadores(
 
   add('populacao_inicial', meses[0].populacao)
   add('populacao_final', meses[n - 1].populacao)
+  // População: só quando todos os meses têm população (senão, os indicadores
+  // ficam sem valor — e fora da pontuação da matriz)
+  const comPop = meses.every((m) => m.populacao !== null && m.populacao > 0)
+  const popMedia = comPop ? media(meses.map((m) => m.populacao as number)) : null
+  add('populacao_media', popMedia)
+  const pcAnual = consumoPcAnual(meses)
+  add('consumo_pc_inicial', comPop ? (pcAnual[anoDe(meses[0].tempo)] ?? null) : null)
+  add('consumo_pc_final', comPop ? (pcAnual[anoDe(meses[n - 1].tempo)] ?? null) : null)
+  add('pop_nao_atendida_max', comPop ? Math.max(...meses.map((m) => m.naoAtendida as number)) : null)
+  add('pop_nao_atendida_acum', comPop ? meses.reduce((s, m) => s + (m.naoAtendida as number), 0) : null)
+  add(
+    'custo_hab',
+    popMedia ? valorPresente(meses.map((m) => m.capex + m.opex), opcoes.taxaDesconto) / popMedia : null,
+  )
   add('perdas_inicial', meses[0].perdas)
   add('perdas_final', meses[n - 1].perdas)
   add('meses_total', n)

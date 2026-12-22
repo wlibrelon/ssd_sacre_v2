@@ -38,20 +38,32 @@ async function lerCSV(arquivo: string) {
   return { cabecalho, iTempo, dados: linhas.slice(1).map((l) => l.split(sep)) }
 }
 
-/** Importa a coluna do arquivo (substitui a série anterior) e atualiza o período. */
-async function importarArquivo(a: { id: number; arquivo: string; coluna: string }) {
+/** Coluna de população de um arquivo de demanda: a primeira cujo título tem "popula". */
+const acharColunaPop = (colunas: string[]) => colunas.find((c) => c.toLowerCase().includes('popula')) || ''
+
+/** Importa a coluna do arquivo (substitui a série anterior) e atualiza o período.
+ * Nos arquivos de demanda, importa também a coluna de população (se houver):
+ * a informada no cadastro ou, se não houver, a que tiver "popula" no título. */
+async function importarArquivo(a: { id: number; tipo: string; arquivo: string; coluna: string; coluna_pop?: string | null }) {
   const csv = await lerCSV(a.arquivo)
-  const iCol = csv.cabecalho.findIndex((h) => h.toLowerCase() === a.coluna.toLowerCase())
+  const indice = (nome: string) => csv.cabecalho.findIndex((h) => h.toLowerCase() === nome.toLowerCase())
+  const iCol = indice(a.coluna)
   if (iCol < 0) throw new Error(`Coluna "${a.coluna}" não encontrada no arquivo`)
-  const porTempo = new Map<string, number | null>()
+  let colunaPop: string | null = null
+  if (a.tipo === 'demanda') {
+    colunaPop = a.coluna_pop || acharColunaPop(csv.cabecalho.filter((_, i) => i !== csv.iTempo && i !== iCol)) || null
+    if (colunaPop && indice(colunaPop) < 0) throw new Error(`Coluna de população "${colunaPop}" não encontrada no arquivo`)
+  }
+  const iPop = colunaPop ? indice(colunaPop) : -1
+  const porTempo = new Map<string, { valor: number | null; populacao: number | null }>()
   csv.dados.forEach((partes) => {
     const tempo = normalizarTempo(partes[csv.iTempo] || '')
-    if (tempo) porTempo.set(tempo, lerNumero(partes[iCol]))
+    if (tempo) porTempo.set(tempo, { valor: lerNumero(partes[iCol]), populacao: iPop >= 0 ? lerNumero(partes[iPop]) : null })
   })
   if (porTempo.size === 0) throw new Error('Nenhum mês válido na coluna de tempo')
   const { error: eDel } = await supabase.from('dados_sistema').delete().eq('id_arquivo', a.id)
   if (eDel) throw eDel
-  const linhas = Array.from(porTempo.entries()).map(([tempo, valor]) => ({ id_arquivo: a.id, tempo, valor }))
+  const linhas = Array.from(porTempo.entries()).map(([tempo, v]) => ({ id_arquivo: a.id, tempo, ...v }))
   for (let i = 0; i < linhas.length; i += 500) {
     const { error } = await supabase.from('dados_sistema').insert(linhas.slice(i, i + 500))
     if (error) throw error
@@ -61,6 +73,7 @@ async function importarArquivo(a: { id: number; arquivo: string; coluna: string 
     .from('arquivos_sistema')
     .update({
       meses: comValor.length,
+      coluna_pop: colunaPop,
       primeiro: comValor[0] ?? null,
       ultimo: comValor[comValor.length - 1] ?? null,
       importado_em: new Date().toISOString(),
@@ -81,6 +94,7 @@ export function ArquivosSistema() {
   const [arquivo, setArquivo] = useState('')
   const [colunas, setColunas] = useState<string[]>([])
   const [coluna, setColuna] = useState('')
+  const [colunaPop, setColunaPop] = useState('')
   const [erroArquivo, setErroArquivo] = useState('')
 
   // Edição da descrição
@@ -98,6 +112,10 @@ export function ArquivosSistema() {
   useEffect(() => {
     carregar()
   }, [])
+  // Demanda: sugere a coluna de população (título com "popula")
+  useEffect(() => {
+    setColunaPop(tipo === 'demanda' ? acharColunaPop(colunas.filter((c) => c !== coluna)) : '')
+  }, [tipo, colunas, coluna])
 
   const escolherArquivo = async (caminho: string) => {
     setArquivo(caminho)
@@ -110,7 +128,12 @@ export function ArquivosSistema() {
       const cols = csv.cabecalho.filter((c, i) => i !== csv.iTempo && c !== '')
       setColunas(cols)
       // Uma coluna só: já escolhida. Senão, tenta a de nome igual ao tipo.
-      setColuna(cols.length === 1 ? cols[0] : cols.find((c) => c.toLowerCase() === tipo) || '')
+      const semPop = cols.filter((c) => !c.toLowerCase().includes('popula'))
+      setColuna(
+        cols.length === 1
+          ? cols[0]
+          : cols.find((c) => c.toLowerCase() === tipo) || (semPop.length === 1 ? semPop[0] : ''),
+      )
     } catch (e: any) {
       setErroArquivo(e?.message ?? 'Erro ao ler o arquivo')
     }
@@ -122,6 +145,7 @@ export function ArquivosSistema() {
     setArquivo('')
     setColunas([])
     setColuna('')
+    setColunaPop('')
     setErroArquivo('')
   }
 
@@ -130,11 +154,12 @@ export function ArquivosSistema() {
     if (!descricao.trim()) return toast.error('Informe a descrição — é ela que aparece na escolha da simulação')
     if (!arquivo) return toast.error('Escolha o arquivo')
     if (!coluna) return toast.error('Escolha a coluna com os valores')
+    if (colunaPop && colunaPop === coluna) return toast.error('A coluna de população deve ser diferente da coluna de valores')
     setOcupado('Importando…')
     const { data, error } = await supabase
       .from('arquivos_sistema')
-      .insert({ tipo, descricao: descricao.trim(), arquivo: limparCaminho(arquivo), coluna })
-      .select('id, arquivo, coluna')
+      .insert({ tipo, descricao: descricao.trim(), arquivo: limparCaminho(arquivo), coluna, coluna_pop: colunaPop || null })
+      .select('id, tipo, arquivo, coluna, coluna_pop')
       .single()
     if (error || !data) {
       setOcupado(null)
@@ -142,7 +167,7 @@ export function ArquivosSistema() {
     }
     try {
       const meses = await importarArquivo(data as any)
-      toast.success(`Arquivo importado: ${meses} meses`)
+      toast.success(`Arquivo importado: ${meses} meses${colunaPop ? ', com população' : ''}`)
       limparNovo()
     } catch (e: any) {
       // Cadastro feito, importação falhou: fica na lista como "não importado"
@@ -209,7 +234,9 @@ export function ArquivosSistema() {
           Demanda, perdas, OPEX, CAPEX e CAPEX de perdas valem para o sistema inteiro, não para uma fonte. Pode haver
           vários arquivos de um mesmo tipo (por exemplo, duas projeções de demanda): cada usuário escolhe qual usar nos
           Parâmetros da simulação, pela descrição. Os arquivos ficam no armazenamento (Upload de arquivos) e precisam ter
-          a coluna <span className="font-mono">tempo</span> e uma coluna de valores.
+          a coluna <span className="font-mono">tempo</span> e uma coluna de valores. Nos arquivos de demanda, uma coluna de
+          população (opcional) é importada junto: com ela, a simulação com demanda importada mostra a população, o consumo
+          per capita resultante, a população não atendida e o custo por habitante.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -245,20 +272,41 @@ export function ArquivosSistema() {
           <FileSelectDialog label="Arquivo" value={arquivo} onChange={escolherArquivo} />
           {erroArquivo && <p className="text-xs text-red-600">{erroArquivo}</p>}
           {colunas.length > 1 && (
-            <div className="space-y-1 max-w-sm">
-              <label className="text-xs font-semibold">Coluna com os valores</label>
-              <select
-                className="w-full border rounded-md px-2 py-2 text-sm bg-white"
-                value={coluna}
-                onChange={(e) => setColuna(e.target.value)}
-              >
-                <option value="">Selecione…</option>
-                {colunas.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
+              <div className="space-y-1">
+                <label className="text-xs font-semibold">Coluna com os valores</label>
+                <select
+                  className="w-full border rounded-md px-2 py-2 text-sm bg-white"
+                  value={coluna}
+                  onChange={(e) => setColuna(e.target.value)}
+                >
+                  <option value="">Selecione…</option>
+                  {colunas.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {tipo === 'demanda' && (
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold">Coluna de população (opcional)</label>
+                  <select
+                    className="w-full border rounded-md px-2 py-2 text-sm bg-white"
+                    value={colunaPop}
+                    onChange={(e) => setColunaPop(e.target.value)}
+                  >
+                    <option value="">Nenhuma</option>
+                    {colunas
+                      .filter((c) => c !== coluna)
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
             </div>
           )}
           <div className="flex justify-end">
@@ -324,7 +372,10 @@ export function ArquivosSistema() {
                     <span className="block font-mono text-[10px] text-slate-500 truncate max-w-[240px]" title={a.arquivo}>
                       {a.arquivo.split('/').pop()}
                     </span>
-                    <span className="text-[10px] text-slate-400">coluna: {a.coluna}</span>
+                    <span className="text-[10px] text-slate-400">
+                      coluna: {a.coluna}
+                      {a.tipo === 'demanda' && (a.coluna_pop ? ` · população: ${a.coluna_pop}` : ' · sem população')}
+                    </span>
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {a.importado_em ? (

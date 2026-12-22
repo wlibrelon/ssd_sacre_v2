@@ -22,6 +22,7 @@ import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components
 import { FluxoSimulacao } from './components/FluxoSimulacao'
 import {
   carregarSerieSistema,
+  carregarPopulacaoSistema,
   listarArquivosSistema,
   rotuloArquivo,
   type ArquivoSistema,
@@ -1207,7 +1208,8 @@ export default function Cenarios() {
     return data.map((row) => {
       let rowDemanda = row.demanda || 0
       let rowPerdas = row.perdas || 0
-      let populacao_calculada = 0
+      // Demanda importada: mantém a população do arquivo (se houver)
+      let populacao_calculada = row.populacao_calculada || 0
       const tIdx = tempos.indexOf(row.tempo)
       if (escolhas.demanda_modo === 'calculada' && cd && cc) {
         const ano_inicial = parseInt((tempos[0] || '0').split(/[-/]/)[0])
@@ -1311,7 +1313,13 @@ export default function Cenarios() {
     // Cada série é a mesma para todas as linhas (fontes) do mês. Meses que o
     // arquivo não cobre ficam com 0 (e um aviso).
     const seriesSistema: Partial<Record<'demanda' | 'perdas' | 'opex' | 'capex' | 'capex_perdas', Record<string, number>>> = {}
+    // População do arquivo de demanda importada (se o arquivo tiver a coluna)
+    let popSistema: Record<string, number> | null = null
     try {
+      if (escolhas.demanda_modo === 'importada' && escolhas.id_arq_demanda != null) {
+        const pop = await carregarPopulacaoSistema(escolhas.id_arq_demanda)
+        if (Object.keys(pop).length > 0) popSistema = pop
+      }
       const pedir: [keyof typeof seriesSistema, number | null][] = [
         ['demanda', escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null],
         ['perdas', escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null],
@@ -1348,6 +1356,7 @@ export default function Cenarios() {
       capex_sistema: seriesSistema.capex ? (seriesSistema.capex[row.tempo] ?? 0) : 0,
       opex_sistema: seriesSistema.opex ? (seriesSistema.opex[row.tempo] ?? 0) : 0,
       opex_estrategia: Number(row.opex_estrategia) || 0,
+      populacao_calculada: popSistema ? (popSistema[row.tempo] ?? 0) : 0,
     }))
 
     // Demanda e perdas calculadas pelo sistema (quando é esse o modo escolhido)
@@ -1758,6 +1767,8 @@ export default function Cenarios() {
   // A aba de projeção populacional depende da demanda calculada pelo sistema
   // (vale o modo da última execução; antes de executar, a escolha atual)
   const temAutomaticoSalvo = (ultimaExecucao?.parametros?.cenarios?.demanda_modo ?? escolhas.demanda_modo) === 'calculada'
+  // Há população na execução (demanda calculada ou arquivo de demanda com população)
+  const temPopulacao = useMemo(() => data.some((r: any) => Number(r?.populacao_calculada) > 0), [data])
 
   // Validação dos limiares: valores entre 0 e 1, em ordem Alerta > Crise > Colapso
   const erroLimiares = (() => {
@@ -2718,14 +2729,32 @@ export default function Cenarios() {
                               </div>
                             </div>
                           ) : (
-                            <EscolhaArquivo
-                              rotulo="Arquivo de demanda"
-                              arquivos={arquivosDoTipo('demanda')}
-                              valor={escolhas.id_arq_demanda}
-                              anoInicio={filters.ano_inicio}
-                              anoFim={filters.ano_fim}
-                              onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_demanda: id }))}
-                            />
+                            <div className="space-y-1">
+                              <EscolhaArquivo
+                                rotulo="Arquivo de demanda"
+                                arquivos={arquivosDoTipo('demanda')}
+                                valor={escolhas.id_arq_demanda}
+                                anoInicio={filters.ano_inicio}
+                                anoFim={filters.ano_fim}
+                                onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_demanda: id }))}
+                              />
+                              {(() => {
+                                const arq = arquivoPorId(escolhas.id_arq_demanda)
+                                if (!arq) return null
+                                return arq.coluna_pop ? (
+                                  <p className="text-[11px] text-emerald-700">
+                                    Com população (coluna "{arq.coluna_pop}"): aba População, consumo per capita,
+                                    população não atendida e custo por habitante disponíveis.
+                                  </p>
+                                ) : (
+                                  <p className="text-[11px] text-amber-700">
+                                    Este arquivo não tem população: a aba População e os indicadores por habitante
+                                    ficam sem valor. Para incluir, reimporte o arquivo em Configurações com uma coluna
+                                    de população.
+                                  </p>
+                                )
+                              })()}
+                            </div>
                           )}
                         </div>
 
@@ -3109,8 +3138,8 @@ export default function Cenarios() {
                     Indicadores
                   </TabsTrigger>
                   <TabsTrigger value="financeiro">Financeiro</TabsTrigger>
-                  <TabsTrigger value="projecao_populacional" disabled={!temAutomaticoSalvo}>
-                    Projeção Populacional
+                  <TabsTrigger value="projecao_populacional" disabled={!temPopulacao}>
+                    População
                   </TabsTrigger>
                 </TabsList>
 
@@ -3639,28 +3668,26 @@ export default function Cenarios() {
 
                 {/* ── TAB: Projeção Populacional ── */}
                 <TabsContent value="projecao_populacional" className="pt-4">
-                  {temAutomaticoSalvo ? (
-                    (() => {
-                      const cenExec = ultimaExecucao?.parametros?.cenarios || escolhas
+                  {(() => {
+                    const cenExec = ultimaExecucao?.parametros?.cenarios || escolhas
+                    let origem: string
+                    if (temAutomaticoSalvo) {
                       const cdObj = cenario_demanda?.find((c: any) => c.id_cd === cenExec.id_cd)
                       const ccObj = cenario_consumo?.find((c: any) => c.id_cc === cenExec.id_cc)
-                      return (
-                        <ProjecaoPopulacional
-                          data={data}
-                          simObj={simObj}
-                          cenarioDemanda={cdObj}
-                          cenarioConsumo={ccObj}
-                          nomeCenarioDemanda={cdObj ? rotuloCenario('demanda', cdObj) : undefined}
-                          nomeCenarioConsumo={ccObj ? rotuloCenario('consumo', ccObj) : undefined}
-                        />
-                      )
-                    })()
-                  ) : (
-                    <p className="text-xs text-muted-foreground py-4 text-center">
-                      A projeção populacional aparece quando a demanda é calculada pelo sistema (Parâmetros da
-                      simulação → Demandas e perdas → "Demanda calculada").
-                    </p>
-                  )}
+                      origem = `Calculada — ${cdObj ? rotuloCenario('demanda', cdObj) : '—'} / ${ccObj ? rotuloCenario('consumo', ccObj) : '—'}`
+                    } else {
+                      const desc =
+                        (cenExec as any).arq_demanda ?? arquivoPorId((cenExec as any).id_arq_demanda ?? null)?.descricao
+                      origem = `Arquivo de demanda importada${desc ? ` — ${desc}` : ''}`
+                    }
+                    return (
+                      <ProjecaoPopulacional
+                        data={data}
+                        origem={origem}
+                        taxaDesconto={ultimaExecucao?.parametros?.globais?.taxa_desconto ?? simObj?.taxa_desconto}
+                      />
+                    )
+                  })()}
                 </TabsContent>
               </Tabs>
             </AccordionContent>
