@@ -221,7 +221,7 @@ type ModeloRow = {
   estrategia: any
   arq_mod: string | null
   // Por modelo: volume captado, CAPEX e OPEX das estratégias. Demanda, perdas,
-  // OPEX, CAPEX e CAPEX de perdas são arquivos do sistema (bloco próprio).
+  // OPEX do sistema e CAPEX de perdas são arquivos do sistema (bloco próprio).
   arq_capex_estrategias: string | null
   arq_opex_estrategia: string | null
   modelo_mapas?: { id_mapa: number }[] // mapas associados (biblioteca de mapas)
@@ -556,7 +556,7 @@ export function Importacao() {
         // ── Etapa 1: Leitura dos CSVs principais ───────────────────────────
         avancar(`Lendo arquivos do modelo ${mod.fonte_agua?.nome_fonte ?? id_mod}...`)
         // Por modelo: volume captado e CAPEX/OPEX das estratégias. Demanda,
-        // perdas, OPEX, CAPEX e CAPEX de perdas vêm dos arquivos do sistema.
+        // perdas, OPEX do sistema e CAPEX de perdas vêm dos arquivos do sistema.
         const [mD, ceD, oeD] = await Promise.all([
           fetchCSV(mod.arq_mod, 'volume_captado'),
           fetchCSV(mod.arq_capex_estrategias, 'capex_estrategia'),
@@ -640,17 +640,24 @@ export function Importacao() {
 
   // ── Colunas de arquivo simples na tabela ─────────────────────────────────────
   // ── Colunas fixas da tabela "Modelos cadastrados" ─────────────────────────────
-// Imp, ID, Fonte, Cenários e Estratégias ficam congeladas ao rolar para os lados.
+// Imp e ID ficam congeladas ao rolar para os lados; Fonte, Cenários e
+// Estratégias rolam com as demais (larguras fixas mantidas).
 const LARGURAS_FIXAS = [40, 52, 150, 190, 190]
+const N_CONGELADAS = 2
 const colFixa = (i: number) => {
   const left = LARGURAS_FIXAS.slice(0, i).reduce((a, b) => a + b, 0)
   const w = LARGURAS_FIXAS[i]
-  return { left, width: w, minWidth: w, maxWidth: w }
+  return i < N_CONGELADAS ? { left, width: w, minWidth: w, maxWidth: w } : { width: w, minWidth: w, maxWidth: w }
 }
 const COL_FIXA_TH = 'sticky z-20 bg-slate-100 py-2.5 font-semibold text-slate-600 whitespace-nowrap'
 const COL_FIXA_ULTIMA = 'border-r border-slate-200 shadow-[4px_0_6px_-4px_rgba(0,0,0,0.15)]'
 const colFixaTd = (editando: boolean) =>
   `sticky z-10 ${editando ? 'bg-amber-50' : 'bg-white group-hover:bg-slate-50'}`
+/** Classes de célula: sticky só nas colunas congeladas; sombra na última delas */
+const congela = (i: number, classes: string) =>
+  i < N_CONGELADAS
+    ? `${classes}${i === N_CONGELADAS - 1 ? ` ${COL_FIXA_ULTIMA}` : ''}`
+    : classes.replace(/\bsticky\b/, '').replace(/\bz-(10|20)\b/, '')
 
 const FILE_COLS: {
     key: keyof Omit<EditingModelo, 'id_mod'>
@@ -862,8 +869,8 @@ const FILE_COLS: {
             onChange={(v) => setFiles((p) => ({ ...p, arq_opex_estrategia: v }))}
           />
           <p className="col-span-full text-xs text-muted-foreground">
-            Demanda, perdas, OPEX, CAPEX e CAPEX de perdas valem para todas as fontes e são cadastrados no bloco
-            "Arquivos do sistema", acima.
+            Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para todas as fontes e são cadastrados no
+            bloco "Arquivos do sistema", acima. Qualquer outro CAPEX deve entrar no arquivo de CAPEX Estratégias.
           </p>
 
           <div className="col-span-full mt-2">
@@ -886,21 +893,21 @@ const FILE_COLS: {
             <thead className="bg-slate-100 sticky top-0 z-30">
               <tr>
                 <th
-                  className={`${COL_FIXA_TH} px-2 text-center`}
+                  className={congela(0, `${COL_FIXA_TH} px-2 text-center`)}
                   style={colFixa(0)}
                 >
                   Imp
                 </th>
-                <th className={`${COL_FIXA_TH} px-2 text-center`} style={colFixa(1)} title="Identificador do modelo">
+                <th className={congela(1, `${COL_FIXA_TH} px-2 text-center`)} style={colFixa(1)} title="Identificador do modelo">
                   ID
                 </th>
-                <th className={`${COL_FIXA_TH} px-3 text-left`} style={colFixa(2)}>
+                <th className={congela(2, `${COL_FIXA_TH} px-3 text-left`)} style={colFixa(2)}>
                   Fonte
                 </th>
-                <th className={`${COL_FIXA_TH} px-3 text-left`} style={colFixa(3)}>
+                <th className={congela(3, `${COL_FIXA_TH} px-3 text-left`)} style={colFixa(3)}>
                   Cenários
                 </th>
-                <th className={`${COL_FIXA_TH} px-3 text-left ${COL_FIXA_ULTIMA}`} style={colFixa(4)}>
+                <th className={congela(4, `${COL_FIXA_TH} px-3 text-left`)} style={colFixa(4)}>
                   Estratégias
                 </th>
                 {FILE_COLS.map((col) => (
@@ -944,7 +951,7 @@ const FILE_COLS: {
                     }`}
                   >
                     {/* Checkbox (coluna fixa) */}
-                    <td className={`${colFixaTd(isEditing)} px-2 py-2 text-center`} style={colFixa(0)}>
+                    <td className={congela(0, `${colFixaTd(isEditing)} px-2 py-2 text-center`)} style={colFixa(0)}>
                       <Checkbox
                         checked={!!selectedModels[m.id_mod]}
                         onCheckedChange={(c) =>
@@ -955,7 +962,7 @@ const FILE_COLS: {
 
                     {/* ID do modelo (coluna fixa) */}
                     <td
-                      className={`${colFixaTd(isEditing)} px-2 py-2 text-center font-mono text-slate-500`}
+                      className={congela(1, `${colFixaTd(isEditing)} px-2 py-2 text-center font-mono text-slate-500`)}
                       style={colFixa(1)}
                     >
                       {m.id_mod}
@@ -963,7 +970,7 @@ const FILE_COLS: {
 
                     {/* Fonte (coluna fixa) */}
                     <td
-                      className={`${colFixaTd(isEditing)} px-3 py-2 font-medium text-slate-700 truncate`}
+                      className={congela(2, `${colFixaTd(isEditing)} px-3 py-2 font-medium text-slate-700 truncate`)}
                       style={colFixa(2)}
                       title={formatData(m.fonte_agua?.nome_fonte) || `Fonte ${m.id_fonte}`}
                     >
@@ -971,7 +978,7 @@ const FILE_COLS: {
                     </td>
 
                     {/* Cenários — array de strings (coluna fixa) */}
-                    <td className={`${colFixaTd(isEditing)} px-3 py-2 text-slate-600`} style={colFixa(3)}>
+                    <td className={congela(3, `${colFixaTd(isEditing)} px-3 py-2 text-slate-600`)} style={colFixa(3)}>
                       {Array.isArray(m.cenario) && m.cenario.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
                           {m.cenario.map((c: string) => (
@@ -990,7 +997,7 @@ const FILE_COLS: {
 
                     {/* Estratégias — array de strings (coluna fixa) */}
                     <td
-                      className={`${colFixaTd(isEditing)} ${COL_FIXA_ULTIMA} px-3 py-2 text-slate-600`}
+                      className={congela(4, `${colFixaTd(isEditing)} px-3 py-2 text-slate-600`)}
                       style={colFixa(4)}
                     >
                       {Array.isArray(m.estrategia) && m.estrategia.length > 0 ? (

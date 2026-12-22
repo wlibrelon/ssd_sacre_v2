@@ -127,7 +127,6 @@ type Escolhas = {
   perdas_modo: 'calculada' | 'importada'
   id_arq_perdas: number | null
   id_arq_opex: number | null
-  id_arq_capex: number | null
   id_arq_capex_perdas: number | null
 }
 const ESCOLHAS_VAZIAS: Escolhas = {
@@ -139,7 +138,6 @@ const ESCOLHAS_VAZIAS: Escolhas = {
   perdas_modo: 'calculada',
   id_arq_perdas: null,
   id_arq_opex: null,
-  id_arq_capex: null,
   id_arq_capex_perdas: null,
 }
 
@@ -719,7 +717,7 @@ export default function Cenarios() {
   const [usuarioId, setUsuarioId] = useState<string | null>(null)
   // Também são do usuário: o modo da demanda e das perdas (calculada pelo
   // sistema ou importada de um arquivo do sistema) e os arquivos do sistema
-  // escolhidos (demanda, perdas, OPEX, CAPEX e CAPEX de perdas).
+  // escolhidos (demanda, perdas, OPEX e CAPEX de perdas).
   const [escolhas, setEscolhas] = useState<Escolhas>(ESCOLHAS_VAZIAS)
   const [escolhasCarregadas, setEscolhasCarregadas] = useState(false)
   const [arquivosSistema, setArquivosSistema] = useState<ArquivoSistema[]>([])
@@ -910,7 +908,6 @@ export default function Cenarios() {
         perdas_modo: row?.perdas_modo === 'importada' ? 'importada' : 'calculada',
         id_arq_perdas: row?.id_arq_perdas ?? null,
         id_arq_opex: row?.id_arq_opex ?? null,
-        id_arq_capex: row?.id_arq_capex ?? null,
         id_arq_capex_perdas: row?.id_arq_capex_perdas ?? null,
       })
       if (row && (row.ano_inicio || row.ano_fim))
@@ -1278,9 +1275,10 @@ export default function Cenarios() {
 
     if (allRows.length === 0) return []
 
-    // CAPEX e OPEX das estratégias vêm de cada modelo; demanda, perdas, OPEX,
-    // CAPEX e CAPEX de perdas vêm dos arquivos do sistema escolhidos pelo
-    // usuário (aplicados em handleSimulate). As antigas tabelas de referência
+    // CAPEX e OPEX das estratégias vêm de cada modelo; demanda, perdas, OPEX
+    // do sistema e CAPEX de perdas vêm dos arquivos do sistema escolhidos pelo
+    // usuário (não há CAPEX do sistema: um CAPEX extra entra como CAPEX de
+    // estratégia) (aplicados em handleSimulate). As antigas tabelas de referência
     // (capex_acao, capex_perdas, opex) não são mais usadas.
     return allRows
   }
@@ -1324,7 +1322,6 @@ export default function Cenarios() {
         ['demanda', escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null],
         ['perdas', escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null],
         ['opex', escolhas.id_arq_opex],
-        ['capex', escolhas.id_arq_capex],
         ['capex_perdas', escolhas.id_arq_capex_perdas],
       ]
       await Promise.all(
@@ -1353,7 +1350,6 @@ export default function Cenarios() {
       demanda: seriesSistema.demanda ? (seriesSistema.demanda[row.tempo] ?? 0) : 0,
       perdas: seriesSistema.perdas ? (seriesSistema.perdas[row.tempo] ?? 0) : 0,
       capex_perdas: seriesSistema.capex_perdas ? (seriesSistema.capex_perdas[row.tempo] ?? 0) : 0,
-      capex_sistema: seriesSistema.capex ? (seriesSistema.capex[row.tempo] ?? 0) : 0,
       opex_sistema: seriesSistema.opex ? (seriesSistema.opex[row.tempo] ?? 0) : 0,
       opex_estrategia: Number(row.opex_estrategia) || 0,
       populacao_calculada: popSistema ? (popSistema[row.tempo] ?? 0) : 0,
@@ -1513,8 +1509,6 @@ export default function Cenarios() {
           arq_perdas: escolhas.perdas_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_perdas)?.descricao ?? null) : null,
           id_arq_opex: escolhas.id_arq_opex,
           arq_opex: arquivoPorId(escolhas.id_arq_opex)?.descricao ?? null,
-          id_arq_capex: escolhas.id_arq_capex,
-          arq_capex: arquivoPorId(escolhas.id_arq_capex)?.descricao ?? null,
           id_arq_capex_perdas: escolhas.id_arq_capex_perdas,
           arq_capex_perdas: arquivoPorId(escolhas.id_arq_capex_perdas)?.descricao ?? null,
         },
@@ -1973,7 +1967,6 @@ export default function Cenarios() {
       perdas_modo: c.perdas_modo === 'importada' && existe(c.id_arq_perdas) ? 'importada' : 'calculada',
       id_arq_perdas: existe(c.id_arq_perdas),
       id_arq_opex: existe(c.id_arq_opex),
-      id_arq_capex: existe(c.id_arq_capex),
       id_arq_capex_perdas: existe(c.id_arq_capex_perdas),
     })
     const per: any = s.parametros?.periodo || {}
@@ -2841,18 +2834,10 @@ export default function Cenarios() {
                         </div>
                         <p className="text-xs text-muted-foreground">
                           Arquivos que valem para todas as fontes. Escolha "Nenhum" para simular sem aquele custo. O CAPEX e
-                          o OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre.
+                          o OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre; qualquer outro CAPEX deve
+                          ser incluído como CAPEX de estratégia.
                         </p>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                          <EscolhaArquivo
-                            rotulo="CAPEX do sistema"
-                            arquivos={arquivosDoTipo('capex')}
-                            valor={escolhas.id_arq_capex}
-                            anoInicio={filters.ano_inicio}
-                            anoFim={filters.ano_fim}
-                            permiteNenhum
-                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_capex: id }))}
-                          />
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <EscolhaArquivo
                             rotulo="CAPEX de perdas"
                             arquivos={arquivosDoTipo('capex_perdas')}

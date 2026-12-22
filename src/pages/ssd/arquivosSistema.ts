@@ -1,15 +1,14 @@
 // Arquivos do sistema: séries mensais que valem para todas as fontes (demanda,
-// perdas, OPEX, CAPEX e CAPEX de perdas). Pode haver vários arquivos de um
+// perdas, OPEX do sistema e CAPEX de perdas). Pode haver vários arquivos de um
 // mesmo tipo — são alternativas; cada usuário escolhe um na simulação.
 import { supabase } from '@/lib/supabase/client'
 
-export type TipoArquivoSistema = 'demanda' | 'perdas' | 'opex' | 'capex' | 'capex_perdas'
+export type TipoArquivoSistema = 'demanda' | 'perdas' | 'opex' | 'capex_perdas'
 
 export const TIPOS_ARQUIVO_SISTEMA: { valor: TipoArquivoSistema; nome: string; unidade: string; pasta: string }[] = [
   { valor: 'demanda', nome: 'Demanda', unidade: 'm³/mês', pasta: 'demandas' },
   { valor: 'perdas', nome: 'Perdas', unidade: '%', pasta: 'perdas' },
   { valor: 'opex', nome: 'OPEX do sistema', unidade: 'R$/mês', pasta: 'opex' },
-  { valor: 'capex', nome: 'CAPEX do sistema', unidade: 'R$/mês', pasta: 'capex' },
   { valor: 'capex_perdas', nome: 'CAPEX de perdas', unidade: 'R$/mês', pasta: 'capex_perdas' },
 ]
 

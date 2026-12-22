@@ -82,6 +82,15 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
     },
     {
       numero: 2,
+      titulo: 'Cenários que influenciam a disponibilidade hídrica',
+      descricao: 'Escolha avaliar as incertezas atuais ou futuras que afetam os mananciais considerados para o abastecimento.',
+      exemplos: 'Exemplos de cenários: mudanças do clima, ocupação, captações de outros usuários.',
+      cor: '#0b2361',
+      corClara: '#d6e2f8',
+      corTextoClaro: '#0b2361',
+    },
+    {
+      numero: 3,
       titulo: 'Estratégias para o Abastecimento de Água',
       descricao:
         'Selecione intervenções nas fontes de água que modificam a disponibilidade hídrica, ou mantenha a condição atual.',
@@ -89,15 +98,6 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       cor: '#7f7f7f',
       corClara: '#f1f1f1',
       corTextoClaro: '#404040',
-    },
-    {
-      numero: 3,
-      titulo: 'Cenários que influenciam a disponibilidade hídrica',
-      descricao: 'Escolha avaliar as incertezas atuais ou futuras que afetam os mananciais considerados para o abastecimento.',
-      exemplos: 'Exemplos de cenários: mudanças do clima, ocupação, captações de outros usuários.',
-      cor: '#0b2361',
-      corClara: '#d6e2f8',
-      corTextoClaro: '#0b2361',
     },
     {
       numero: 4,
@@ -136,7 +136,7 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       </p>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch">
-        {/* Fontes, estratégias e cenários: a parte que vem dos modelos importados */}
+        {/* Fontes, cenários e estratégias: a parte que vem dos modelos importados */}
         <div className="flex-1 rounded-lg border-2 border-dashed border-slate-300 p-3">
           <BlocoModulo m={m1} className="w-full" />
           <SetaBaixo />
@@ -155,7 +155,7 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       </div>
 
       <Chave>
-        Cada combinação de <strong>1. fontes + 2. estratégias + 3. cenários + 4. configurações</strong> gera uma{' '}
+        Cada combinação de <strong>1. fontes + 2. cenários + 3. estratégias + 4. configurações</strong> gera uma{' '}
         <strong>simulação</strong>. Após a construção da simulação, você pode <strong>ver os resultados</strong> e{' '}
         <strong>comparar com outras simulações</strong>.
       </Chave>

@@ -1,5 +1,5 @@
 // Bloco "Arquivos do sistema" (Configurações → Construção de modelos para
-// simulação): arquivos de demanda, perdas, OPEX, CAPEX e CAPEX de perdas que
+// simulação): arquivos de demanda, perdas, OPEX do sistema e CAPEX de perdas que
 // valem para todas as fontes. Cada arquivo tem uma descrição — é ela que o
 // usuário vê ao escolher o arquivo nos Parâmetros da simulação.
 import { useEffect, useState } from 'react'
@@ -231,7 +231,7 @@ export function ArquivosSistema() {
       <CardHeader>
         <CardTitle className="text-sm">Arquivos do sistema (todas as fontes)</CardTitle>
         <p className="text-xs text-muted-foreground">
-          Demanda, perdas, OPEX, CAPEX e CAPEX de perdas valem para o sistema inteiro, não para uma fonte. Pode haver
+          Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para o sistema inteiro, não para uma fonte (qualquer outro CAPEX entra como CAPEX de estratégia, no modelo). Pode haver
           vários arquivos de um mesmo tipo (por exemplo, duas projeções de demanda): cada usuário escolhe qual usar nos
           Parâmetros da simulação, pela descrição. Os arquivos ficam no armazenamento (Upload de arquivos) e precisam ter
           a coluna <span className="font-mono">tempo</span> e uma coluna de valores. Nos arquivos de demanda, uma coluna de

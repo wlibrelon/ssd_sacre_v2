@@ -540,7 +540,6 @@ export function ComparacoesSimulacoes({
           <Linha secao rotulo="Custos do sistema" />
           {(
             [
-              ['CAPEX do sistema', 'arq_capex'],
               ['CAPEX de perdas', 'arq_capex_perdas'],
               ['OPEX do sistema', 'arq_opex'],
             ] as const

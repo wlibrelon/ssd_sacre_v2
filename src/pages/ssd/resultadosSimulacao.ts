@@ -12,7 +12,7 @@
 //   índice                : min(1, distribuído ÷ demanda)
 //   CAPEX                 : CAPEX das estratégias (de cada fonte: somado entre
 //                           fontes, média das linhas de uma mesma fonte) +
-//                           CAPEX do sistema + CAPEX de perdas (do sistema:
+//                           CAPEX de perdas (do sistema:
 //                           média das linhas que têm valor — todas as linhas
 //                           trazem o mesmo valor do arquivo do sistema)
 //   OPEX                  : OPEX das estratégias (de cada fonte, como o CAPEX
@@ -100,7 +100,6 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         0,
       )
       const capexPerdas = mediaComValor(linhas.map((r) => num(r.capex_perdas)))
-      const capexSistema = mediaComValor(linhas.map((r) => num(r.capex_sistema)))
       const opexEstrategias = Object.values(porFonte).reduce(
         (s, ls) => s + media(ls.map((r) => num(r.opex_estrategia))),
         0,
@@ -120,7 +119,7 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         demanda,
         saldo: distribuido - demanda,
         indice,
-        capex: capexEstrategias + capexSistema + capexPerdas,
+        capex: capexEstrategias + capexPerdas,
         opex: opexEstrategias + opexSistema,
         perdas: media(linhas.map((r) => num(r.perdas))),
         populacao,
