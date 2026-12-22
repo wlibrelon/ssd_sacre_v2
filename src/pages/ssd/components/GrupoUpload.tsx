@@ -64,8 +64,13 @@ export function GrupoUpload() {
 
     try {
       toast({ title: 'Enviando arquivo...', description: 'Aguarde um momento.' })
-      await uploadFile('dados_brutos', folder, file)
-      toast({ title: 'Sucesso', description: 'Arquivo enviado com sucesso!' })
+      const r = await uploadFile('dados_brutos', folder, file)
+      toast({
+        title: 'Sucesso',
+        description: r.renomeado
+          ? `Arquivo enviado como "${r.nome}" (o armazenamento não aceita acentos e alguns símbolos no nome).`
+          : 'Arquivo enviado com sucesso!',
+      })
       load()
     } catch (err: any) {
       toast({ title: 'Erro ao enviar', description: err.message, variant: 'destructive' })
