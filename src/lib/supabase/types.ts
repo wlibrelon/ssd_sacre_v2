@@ -1682,6 +1682,7 @@ export type Database = {
       simulacao_usuario: {
         Row: {
           demanda_modo: string
+          ordem_montagem: string | null
           perdas_modo: string
           id_arq_demanda: number | null
           id_arq_perdas: number | null
@@ -1698,6 +1699,7 @@ export type Database = {
         }
         Insert: {
           demanda_modo?: string
+          ordem_montagem?: string | null
           perdas_modo?: string
           id_arq_demanda?: number | null
           id_arq_perdas?: number | null
@@ -1714,6 +1716,7 @@ export type Database = {
         }
         Update: {
           demanda_modo?: string
+          ordem_montagem?: string | null
           perdas_modo?: string
           id_arq_demanda?: number | null
           id_arq_perdas?: number | null
@@ -1769,6 +1772,7 @@ export type Database = {
       simulacao_ssd: {
         Row: {
           taxa_desconto: number | null
+          ordem_montagem_padrao: string
           demanda_auto: boolean | null
           descricao: string | null
           id_cc: number | null
@@ -1787,6 +1791,7 @@ export type Database = {
         }
         Insert: {
           taxa_desconto?: number | null
+          ordem_montagem_padrao?: string
           demanda_auto?: boolean | null
           descricao?: string | null
           id_cc?: number | null
@@ -1805,6 +1810,7 @@ export type Database = {
         }
         Update: {
           taxa_desconto?: number | null
+          ordem_montagem_padrao?: string
           demanda_auto?: boolean | null
           descricao?: string | null
           id_cc?: number | null

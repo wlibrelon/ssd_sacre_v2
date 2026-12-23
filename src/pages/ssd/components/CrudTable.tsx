@@ -13,6 +13,22 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Trash2, Edit2, Save, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { toast } from 'sonner'
+
+// Campo de nome das tabelas cujos nomes compõem as combinações dos modelos:
+// renomear atualiza modelos, listas e simulações gravadas (gatilhos no banco).
+const CAMPO_NOME_COMBINACAO: Record<string, string> = {
+  cenarios: 'cenarios',
+  tipos_cenarios: 'descricao',
+  acoes: 'descricao',
+}
+
+/** Mensagem do banco (gatilhos de consistência, restrições) para o usuário */
+const mensagemErro = (error: any) => {
+  const msg = String(error?.message || error || 'Erro desconhecido')
+  if (/foreign key|violates foreign key/i.test(msg)) return 'O registro está em uso em outra tabela e não pode ser alterado/excluído.'
+  return msg
+}
 
 export function CrudTable({ table, title, cols, pk, filter, onSelect, selectedId }: any) {
   const [data, setData] = useState<any[]>([])
@@ -36,14 +52,16 @@ export function CrudTable({ table, title, cols, pk, filter, onSelect, selectedId
   const handleAdd = async () => {
     const newRow = { ...form }
     if (filter && filter.val) newRow[filter.col] = filter.val
-    await insertRow(table, newRow)
+    const error = await insertRow(table, newRow)
+    if (error) return toast.error(mensagemErro(error))
     setForm({})
     load()
   }
 
   const handleDelete = async (id: any) => {
     if (window.confirm('Você tem certeza? Esta ação não pode ser desfeita.')) {
-      await deleteRow(table, pk, id)
+      const error = await deleteRow(table, pk, id)
+      if (error) return toast.error(mensagemErro(error), { duration: 8000 })
       load()
     }
   }
@@ -60,7 +78,12 @@ export function CrudTable({ table, title, cols, pk, filter, onSelect, selectedId
 
   const handleUpdate = async () => {
     const { [pk]: _, ...payload } = editForm
-    await updateRow(table, pk, editId, payload)
+    const campoNome = CAMPO_NOME_COMBINACAO[table]
+    const anterior = data.find((r) => r[pk] === editId)
+    const error = await updateRow(table, pk, editId, payload)
+    if (error) return toast.error(mensagemErro(error), { duration: 8000 })
+    if (campoNome && anterior && String(anterior[campoNome] ?? '').trim() !== String(payload[campoNome] ?? '').trim())
+      toast.success('Nome alterado. Os modelos, as listas de simulação e as simulações gravadas foram atualizados.')
     setEditId(null)
     load()
   }

@@ -1,6 +1,11 @@
 // Apresentação da estrutura do SSD no início de /ssd/cenarios: os quatro
 // critérios que compõem uma simulação. Ao passar o mouse (ou tocar, ou focar
 // com o teclado) em cada módulo, um balão mostra o detalhamento e exemplos.
+//
+// No topo, a pergunta do gestor define a ordem de montagem (cenários ou
+// estratégias primeiro) — escolha de cada usuário, com um padrão geral. Os
+// exemplos vêm do próprio cadastro (3 de cada), para que a explicação se
+// adapte a outras regiões e dados.
 import { useState, type ReactNode } from 'react'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
 
@@ -66,16 +71,56 @@ const SetaBaixo = () => (
   </svg>
 )
 
-export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
-  const listaFontes =
-    fontes && fontes.length > 0 ? fontes.join(', ') : 'Rio Batalha, Sistema Aquífero Guarani, Sistema Aquífero Bauru'
+export type OrdemMontagem = 'cenarios' | 'estrategias'
 
+export type ExemplosFluxo = {
+  fontes: string[]
+  cenarios: string[]
+  estrategias: string[]
+  configuracoes: string[]
+}
+
+const PERGUNTAS: { ordem: OrdemMontagem; pergunta: string; caminho: string; explicacao: string }[] = [
+  {
+    ordem: 'cenarios',
+    pergunta: 'Qual a melhor estratégia para um futuro específico?',
+    caminho: 'Cenários → Estratégias',
+    explicacao: 'Primeiro você define o futuro (o que não controla) e depois procura as melhores respostas para ele.',
+  },
+  {
+    ordem: 'estrategias',
+    pergunta: 'Minhas estratégias resistem aos futuros possíveis?',
+    caminho: 'Estratégias → Cenários',
+    explicacao:
+      'Primeiro você escolhe o que pode fazer e depois testa contra os futuros possíveis — compare as simulações gravadas para ver qual estratégia é mais robusta.',
+  },
+]
+
+// Lista de exemplos do cadastro; sem cadastro, um texto genérico
+const listar = (itens: string[] | undefined, generico: string) =>
+  itens && itens.length > 0 ? itens.join('; ') + (itens.length >= 3 ? '…' : '') : generico
+
+export function FluxoSimulacao({
+  exemplos,
+  ordem = 'cenarios',
+  ordemPadrao = 'cenarios',
+  escolhaPropria = false,
+  onOrdem,
+  onDefinirPadrao,
+}: {
+  exemplos?: ExemplosFluxo
+  ordem?: OrdemMontagem
+  ordemPadrao?: OrdemMontagem
+  escolhaPropria?: boolean
+  onOrdem?: (o: OrdemMontagem) => void
+  onDefinirPadrao?: (o: OrdemMontagem) => void
+}) {
   const modulos: Modulo[] = [
     {
       numero: 1,
       titulo: 'Fontes de água para o abastecimento atual e futuro',
       descricao: 'Escolha quais mananciais atenderão o sistema hoje e no futuro.',
-      exemplos: `Fontes disponíveis: ${listaFontes}.`,
+      exemplos: `Fontes cadastradas: ${listar(exemplos?.fontes, 'rios, represas, aquíferos')}`,
       cor: '#0e7490',
       corClara: '#cfeaf5',
       corTextoClaro: '#164e63',
@@ -84,7 +129,7 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       numero: 2,
       titulo: 'Cenários que influenciam a disponibilidade hídrica',
       descricao: 'Escolha avaliar as incertezas atuais ou futuras que afetam os mananciais considerados para o abastecimento.',
-      exemplos: 'Exemplos de cenários: mudanças do clima, ocupação, captações de outros usuários.',
+      exemplos: `Exemplos do cadastro: ${listar(exemplos?.cenarios, 'mudanças do clima, ocupação, captações de outros usuários')}`,
       cor: '#0b2361',
       corClara: '#d6e2f8',
       corTextoClaro: '#0b2361',
@@ -94,7 +139,7 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       titulo: 'Estratégias para o Abastecimento de Água',
       descricao:
         'Selecione intervenções nas fontes de água que modificam a disponibilidade hídrica, ou mantenha a condição atual.',
-      exemplos: 'Exemplos de ações que compõem uma estratégia: barraginhas, mais poços, manter captação atual, etc.',
+      exemplos: `Exemplos de ações do cadastro: ${listar(exemplos?.estrategias, 'barraginhas, mais poços, manter captação atual')}`,
       cor: '#7f7f7f',
       corClara: '#f1f1f1',
       corTextoClaro: '#404040',
@@ -104,13 +149,20 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       titulo: 'Configurações do sistema de água',
       descricao:
         'Especifique as condições atuais e futuras do sistema de abastecimento, em relação à demanda hídrica, permitindo avaliar incertezas no seu crescimento.',
-      exemplos: 'Exemplos de configurações: população atendida, consumo per capita, perdas.',
+      exemplos: `Exemplos do cadastro: ${listar(exemplos?.configuracoes, 'população atendida, consumo per capita, perdas')}`,
       cor: '#843c0c',
       corClara: '#fbe3d6',
       corTextoClaro: '#6b2f08',
     },
   ]
-  const [m1, m2, m3, m4] = modulos
+  // Numeração e posição seguem a ordem escolhida
+  const [m1, mCen, mEst, m4] = modulos
+  const estrategiasPrimeiro = ordem === 'estrategias'
+  const m2 = { ...(estrategiasPrimeiro ? mEst : mCen), numero: 2 }
+  const m3 = { ...(estrategiasPrimeiro ? mCen : mEst), numero: 3 }
+  const nome2 = estrategiasPrimeiro ? 'estratégias' : 'cenários'
+  const nome3 = estrategiasPrimeiro ? 'cenários' : 'estratégias'
+  const atual = PERGUNTAS.find((p) => p.ordem === ordem)!
 
   const Chave = ({ children }: { children: ReactNode }) => (
     <div className="mt-1">
@@ -130,13 +182,66 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
 
   return (
     <div className="mt-4 rounded-xl border bg-white p-4 md:p-5">
+      {/* Pergunta do gestor: define a ordem de montagem */}
+      <div id="pergunta-gestor" className="mb-4 scroll-mt-24">
+        <p className="mb-2 text-sm font-semibold text-slate-800">O que você quer responder com a simulação?</p>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2" role="radiogroup">
+          {PERGUNTAS.map((p) => {
+            const ativa = p.ordem === ordem
+            return (
+              <button
+                key={p.ordem}
+                type="button"
+                role="radio"
+                aria-checked={ativa}
+                onClick={() => onOrdem?.(p.ordem)}
+                className={`rounded-lg border-2 px-3 py-2 text-left transition-colors ${
+                  ativa ? 'border-primary bg-primary/5' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                }`}
+              >
+                <span className="flex items-start gap-2">
+                  <span
+                    className={`mt-0.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${
+                      ativa ? 'border-primary bg-primary' : 'border-slate-300'
+                    }`}
+                  />
+                  <span>
+                    <span className="block text-sm font-medium text-slate-800">{p.pergunta}</span>
+                    <span className="block text-[11px] text-slate-500">
+                      Montagem: {p.caminho}
+                      {p.ordem === ordemPadrao ? ' · padrão geral' : ''}
+                    </span>
+                  </span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+        <p className="mt-1.5 text-xs text-slate-500">
+          {atual.explicacao}
+          {!escolhaPropria && ' (usando o padrão geral — clique numa opção para escolher a sua).'}
+          {onDefinirPadrao && ordem !== ordemPadrao && (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="text-primary underline-offset-2 hover:underline"
+                onClick={() => onDefinirPadrao(ordem)}
+              >
+                Usar como padrão geral
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+
       <p className="mb-3 text-sm text-slate-700">
         Para isso, você precisará <strong>definir alguns critérios</strong>
         <span className="text-muted-foreground"> — passe o mouse sobre cada etapa para ver o detalhamento</span>:
       </p>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch">
-        {/* Fontes, cenários e estratégias: a parte que vem dos modelos importados */}
+        {/* Fontes, cenários e estratégias (na ordem escolhida): a parte que vem dos modelos importados */}
         <div className="flex-1 rounded-lg border-2 border-dashed border-slate-300 p-3">
           <BlocoModulo m={m1} className="w-full" />
           <SetaBaixo />
@@ -155,7 +260,11 @@ export function FluxoSimulacao({ fontes }: { fontes?: string[] }) {
       </div>
 
       <Chave>
-        Cada combinação de <strong>1. fontes + 2. cenários + 3. estratégias + 4. configurações</strong> gera uma{' '}
+        Cada combinação de{' '}
+        <strong>
+          1. fontes + 2. {nome2} + 3. {nome3} + 4. configurações
+        </strong>{' '}
+        gera uma{' '}
         <strong>simulação</strong>. Após a construção da simulação, você pode <strong>ver os resultados</strong> e{' '}
         <strong>comparar com outras simulações</strong>.
       </Chave>

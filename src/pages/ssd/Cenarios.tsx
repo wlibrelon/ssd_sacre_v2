@@ -116,6 +116,7 @@ const AJUDA_TAXA_DESCONTO =
 const AJUDA_LIMIAR_COLAPSO = 'Abaixo deste valor: Colapso.'
 
 type StatusSeg = 'seguro' | 'alerta' | 'crise' | 'colapso'
+type OrdemMontagem = 'cenarios' | 'estrategias'
 
 // Escolhas próprias de cada usuário (tabela simulacao_usuario)
 type Escolhas = {
@@ -128,6 +129,8 @@ type Escolhas = {
   id_arq_perdas: number | null
   id_arq_opex: number | null
   id_arq_capex_perdas: number | null
+  /** Ordem de montagem (pergunta do gestor); nulo = padrão geral */
+  ordem_montagem: OrdemMontagem | null
 }
 const ESCOLHAS_VAZIAS: Escolhas = {
   id_cd: null,
@@ -139,6 +142,7 @@ const ESCOLHAS_VAZIAS: Escolhas = {
   id_arq_perdas: null,
   id_arq_opex: null,
   id_arq_capex_perdas: null,
+  ordem_montagem: null,
 }
 
 // Rótulo de um cenário de demanda, consumo ou perdas: o nome, se houver; senão
@@ -930,6 +934,8 @@ export default function Cenarios() {
         id_arq_perdas: row?.id_arq_perdas ?? null,
         id_arq_opex: row?.id_arq_opex ?? null,
         id_arq_capex_perdas: row?.id_arq_capex_perdas ?? null,
+        ordem_montagem:
+          row?.ordem_montagem === 'estrategias' || row?.ordem_montagem === 'cenarios' ? row.ordem_montagem : null,
       })
       if (row && (row.ano_inicio || row.ano_fim))
         setFilters((f: any) => ({ ...f, ano_inicio: row.ano_inicio ?? undefined, ano_fim: row.ano_fim ?? undefined }))
@@ -955,6 +961,41 @@ export default function Cenarios() {
     }, 600)
     return () => clearTimeout(t)
   }, [escolhas, filters.ano_inicio, filters.ano_fim, escolhasCarregadas, usuarioId])
+
+  // Ordem de montagem: escolha do usuário ou, sem escolha, o padrão geral
+  const ordemPadrao: OrdemMontagem = simObj?.ordem_montagem_padrao === 'estrategias' ? 'estrategias' : 'cenarios'
+  const ordemMontagem: OrdemMontagem = escolhas.ordem_montagem ?? ordemPadrao
+  const estrategiasPrimeiro = ordemMontagem === 'estrategias'
+  const escolherOrdem = (o: OrdemMontagem) => setEscolhas((p) => ({ ...p, ordem_montagem: o }))
+  const definirOrdemPadrao = async (o: OrdemMontagem) => {
+    if (!simObj?.id_s) return
+    const { error } = await supabase.from('simulacao_ssd').update({ ordem_montagem_padrao: o } as any).eq('id_s', simObj.id_s)
+    if (error) return toast.error(`Não foi possível definir o padrão: ${error.message}`)
+    setSimObj((p: any) => ({ ...p, ordem_montagem_padrao: o }))
+    setSimEdit((p: any) => (p ? { ...p, ordem_montagem_padrao: o } : p))
+    toast.success('Padrão geral atualizado (vale para quem ainda não escolheu)')
+  }
+  // Exemplos do próprio cadastro para a explicação do módulo (3 de cada)
+  const exemplosFluxo = useMemo(() => {
+    const porId = (a: any[], k: string) => [...(a || [])].sort((x, y) => (x[k] ?? 0) - (y[k] ?? 0))
+    const tipos = new Map((refData.tiposCenario || []).map((t: any) => [t.id_tc, t.descricao]))
+    const cens = new Map((refData.cenariosBd || []).map((c: any) => [c.id_cenarios, c.cenarios]))
+    const cenarios = porId(refData.tcCenario, 'id_tcc')
+      .map((x: any) => (tipos.get(x.id_tc) && cens.get(x.id_c) ? `${tipos.get(x.id_tc)}: ${cens.get(x.id_c)}` : null))
+      .filter(Boolean)
+      .slice(0, 3) as string[]
+    const configuracoes = [
+      ...[...(cenario_demanda || [])].slice(0, 1).map((c: any) => `Crescimento da demanda — ${rotuloCenario('demanda', c)}`),
+      ...[...(cenario_consumo || [])].slice(0, 1).map((c: any) => `Consumo — ${rotuloCenario('consumo', c)}`),
+      ...[...(cenario_perdas || [])].slice(0, 1).map((c: any) => `Perdas — ${rotuloCenario('perdas', c)}`),
+    ]
+    return {
+      fontes: porId(refData.fontes, 'id_fonte').map((f: any) => f.nome_fonte).filter(Boolean).slice(0, 3),
+      cenarios,
+      estrategias: porId(refData.acoesBd, 'id_acao').map((a: any) => a.descricao).filter(Boolean).slice(0, 3),
+      configuracoes,
+    }
+  }, [refData, cenario_demanda, cenario_consumo, cenario_perdas])
 
   const filteredTipos = refData.tiposCenario.filter((tc: any) =>
     refData.cenariosFonte.some(
@@ -1978,7 +2019,9 @@ export default function Cenarios() {
 
     const c: any = s.parametros?.cenarios || {}
     const existe = (id: any) => (id != null && arquivosSistema.some((a) => a.id === id) ? id : null)
-    setEscolhas({
+    // A ordem de montagem é preferência do usuário: não vem da simulação gravada
+    setEscolhas((prev) => ({
+      ordem_montagem: prev.ordem_montagem,
       id_cd: c.id_cd ?? null,
       id_cc: c.id_cc ?? null,
       id_cp: c.id_cp ?? null,
@@ -1990,7 +2033,7 @@ export default function Cenarios() {
       id_arq_perdas: existe(c.id_arq_perdas),
       id_arq_opex: existe(c.id_arq_opex),
       id_arq_capex_perdas: existe(c.id_arq_capex_perdas),
-    })
+    }))
     const per: any = s.parametros?.periodo || {}
     setFilters((f: any) => ({ ...f, ano_inicio: per.ano_inicio ?? undefined, ano_fim: per.ano_fim ?? undefined }))
     setCarregada({ id_simulacao: s.id_simulacao, titulo: s.titulo, descricao: s.descricao, gravado_em: s.gravado_em })
@@ -2052,7 +2095,14 @@ export default function Cenarios() {
         <p className="text-muted-foreground">
           Esse sistema permite avaliar estratégias de abastecimento de água a partir de diversas fontes de água, intervenções e cenários de disponibilidade e demanda hídrica.
         </p>
-        <FluxoSimulacao fontes={(refData.fontes || []).map((f: any) => f.nome_fonte).filter(Boolean)} />
+        <FluxoSimulacao
+          exemplos={exemplosFluxo}
+          ordem={ordemMontagem}
+          ordemPadrao={ordemPadrao}
+          escolhaPropria={escolhas.ordem_montagem !== null}
+          onOrdem={escolherOrdem}
+          onDefinirPadrao={definirOrdemPadrao}
+        />
       </div>
 
       {/* ════════════════════════════════════════════════════════════════════
@@ -2080,9 +2130,24 @@ export default function Cenarios() {
                   {TEXTO_SELECAO_SIMULACAO}
                 </p>
                 <div className="space-y-4 border border-slate-200 rounded-lg p-4 bg-slate-50">
-                  <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Adicionar nova fonte à simulação
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      Adicionar nova fonte à simulação
+                    </h4>
+                    <span className="text-[11px] text-slate-500">
+                      Montagem: <strong>{estrategiasPrimeiro ? 'Estratégias → Cenários' : 'Cenários → Estratégias'}</strong>
+                      {' · '}
+                      <button
+                        type="button"
+                        className="text-primary underline-offset-2 hover:underline"
+                        onClick={() =>
+                          document.getElementById('pergunta-gestor')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                        }
+                      >
+                        mudar
+                      </button>
+                    </span>
+                  </div>
                   <div className="max-w-xs space-y-1">
                     <label className="text-xs font-semibold text-muted-foreground">
                       Fonte de Água
@@ -2145,10 +2210,17 @@ export default function Cenarios() {
                                         >
                                           ID
                                         </th>
-                                        <th className="px-3 py-2 text-left font-semibold text-slate-600">Cenários</th>
-                                        <th className="px-3 py-2 text-left font-semibold text-slate-600">
-                                          Estratégias
-                                        </th>
+                                        {(() => {
+                                          const cen = (
+                                            <th key="c" className="px-3 py-2 text-left font-semibold text-slate-600">Cenários</th>
+                                          )
+                                          const est = (
+                                            <th key="e" className="px-3 py-2 text-left font-semibold text-slate-600">
+                                              Estratégias
+                                            </th>
+                                          )
+                                          return estrategiasPrimeiro ? [est, cen] : [cen, est]
+                                        })()}
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y">
@@ -2182,12 +2254,19 @@ export default function Cenarios() {
                                                 .sort((a, b) => a - b)
                                                 .join(', ')}
                                             </td>
-                                            <td className="px-3 py-2">
-                                              {chips(m.cenario, 'bg-blue-50 border-blue-200 text-blue-700')}
-                                            </td>
-                                            <td className="px-3 py-2">
-                                              {chips(m.estrategia, 'bg-emerald-50 border-emerald-200 text-emerald-700')}
-                                            </td>
+                                            {(() => {
+                                              const cen = (
+                                                <td key="c" className="px-3 py-2">
+                                                  {chips(m.cenario, 'bg-blue-50 border-blue-200 text-blue-700')}
+                                                </td>
+                                              )
+                                              const est = (
+                                                <td key="e" className="px-3 py-2">
+                                                  {chips(m.estrategia, 'bg-emerald-50 border-emerald-200 text-emerald-700')}
+                                                </td>
+                                              )
+                                              return estrategiasPrimeiro ? [est, cen] : [cen, est]
+                                            })()}
                                           </tr>
                                         )
                                       })}
@@ -2230,7 +2309,7 @@ export default function Cenarios() {
 
                   {idFonte && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                      <div className="border p-4 rounded-lg bg-white space-y-3">
+                      <div className={`border p-4 rounded-lg bg-white space-y-3 ${estrategiasPrimeiro ? 'order-2' : 'order-1'}`}>
                         <h4 className="font-semibold text-sm">Cenários</h4>
                         <Select value={idTc} onValueChange={setIdTc}>
                           <SelectTrigger>
@@ -2316,7 +2395,7 @@ export default function Cenarios() {
                         </ul>
                       </div>
 
-                      <div className="border p-4 rounded-lg bg-white space-y-3">
+                      <div className={`border p-4 rounded-lg bg-white space-y-3 ${estrategiasPrimeiro ? 'order-1' : 'order-2'}`}>
                         <h4 className="font-semibold text-sm">Estratégias</h4>
                         <Select value={idAcao} onValueChange={setIdAcao}>
                           <SelectTrigger>
@@ -2524,12 +2603,19 @@ export default function Cenarios() {
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                               Fonte
                             </th>
-                            <th className="px-3 py-2.5 text-left font-semibold text-slate-600">
-                              Cenários
-                            </th>
-                            <th className="px-3 py-2.5 text-left font-semibold text-slate-600">
-                              Estratégias
-                            </th>
+                            {(() => {
+                              const cen = (
+                                <th key="c" className="px-3 py-2.5 text-left font-semibold text-slate-600">
+                                  Cenários
+                                </th>
+                              )
+                              const est = (
+                                <th key="e" className="px-3 py-2.5 text-left font-semibold text-slate-600">
+                                  Estratégias
+                                </th>
+                              )
+                              return estrategiasPrimeiro ? [est, cen] : [cen, est]
+                            })()}
                             <th className="px-3 py-2.5 text-left font-semibold text-slate-600 whitespace-nowrap">
                               Criado por
                             </th>
@@ -2581,7 +2667,9 @@ export default function Cenarios() {
                               <td className="px-3 py-2.5 font-medium text-slate-700 whitespace-nowrap">
                                 {l.nome_fonte}
                               </td>
-                              <td className="px-3 py-2.5 text-slate-600 max-w-[260px]">
+                              {(() => {
+                                const cen = (
+                              <td key="c" className="px-3 py-2.5 text-slate-600 max-w-[260px]">
                                 {l.cenarios.length > 0 ? (
                                   <div className="flex flex-wrap gap-1">
                                     {l.cenarios.map((t: string) => (
@@ -2597,7 +2685,9 @@ export default function Cenarios() {
                                   <span className="text-slate-400">-</span>
                                 )}
                               </td>
-                              <td className="px-3 py-2.5 text-slate-600 max-w-[260px]">
+                                )
+                                const est = (
+                              <td key="e" className="px-3 py-2.5 text-slate-600 max-w-[260px]">
                                 {l.estrategias.length > 0 ? (
                                   <div className="flex flex-wrap gap-1">
                                     {l.estrategias.map((t: string) => (
@@ -2613,6 +2703,9 @@ export default function Cenarios() {
                                   <span className="text-slate-400">-</span>
                                 )}
                               </td>
+                                )
+                                return estrategiasPrimeiro ? [est, cen] : [cen, est]
+                              })()}
                               <td className="px-3 py-2.5 text-slate-600">
                                 {l.criadores
                                   .map((id) => (id === usuarioAtualId ? 'você' : nomesUsuarios[id] || 'usuário'))
