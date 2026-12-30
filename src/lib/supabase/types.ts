@@ -1683,6 +1683,11 @@ export type Database = {
         Row: {
           demanda_modo: string
           ordem_montagem: string | null
+          perdas_inicio: string | null
+          perdas_fim: string | null
+          perdas_meta_origem: string
+          perdas_meta_valor: number | null
+          capex_perdas_global: number | null
           perdas_modo: string
           id_arq_demanda: number | null
           id_arq_perdas: number | null
@@ -1700,6 +1705,11 @@ export type Database = {
         Insert: {
           demanda_modo?: string
           ordem_montagem?: string | null
+          perdas_inicio?: string | null
+          perdas_fim?: string | null
+          perdas_meta_origem?: string
+          perdas_meta_valor?: number | null
+          capex_perdas_global?: number | null
           perdas_modo?: string
           id_arq_demanda?: number | null
           id_arq_perdas?: number | null
@@ -1717,6 +1727,11 @@ export type Database = {
         Update: {
           demanda_modo?: string
           ordem_montagem?: string | null
+          perdas_inicio?: string | null
+          perdas_fim?: string | null
+          perdas_meta_origem?: string
+          perdas_meta_valor?: number | null
+          capex_perdas_global?: number | null
           perdas_modo?: string
           id_arq_demanda?: number | null
           id_arq_perdas?: number | null

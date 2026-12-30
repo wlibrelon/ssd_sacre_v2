@@ -220,7 +220,8 @@ type ModeloRow = {
   estrategia: any
   arq_mod: string | null
   // Por modelo: volume captado, CAPEX e OPEX das estratégias. Demanda, perdas,
-  // OPEX do sistema e CAPEX de perdas são arquivos do sistema (bloco próprio).
+  // OPEX do sistema são arquivos do sistema (bloco próprio); o CAPEX de
+  // perdas é um valor global nos Parâmetros da simulação.
   arq_capex_estrategias: string | null
   arq_opex_estrategia: string | null
   modelo_mapas?: { id_mapa: number }[] // mapas associados (biblioteca de mapas)
@@ -555,7 +556,7 @@ export function Importacao() {
         // ── Etapa 1: Leitura dos CSVs principais ───────────────────────────
         avancar(`Lendo arquivos do modelo ${mod.fonte_agua?.nome_fonte ?? id_mod}...`)
         // Por modelo: volume captado e CAPEX/OPEX das estratégias. Demanda,
-        // perdas, OPEX do sistema e CAPEX de perdas vêm dos arquivos do sistema.
+        // perdas e OPEX do sistema vêm dos arquivos do sistema.
         const [mD, ceD, oeD] = await Promise.all([
           fetchCSV(mod.arq_mod, 'volume_captado'),
           fetchCSV(mod.arq_capex_estrategias, 'capex_estrategia'),
@@ -865,8 +866,9 @@ const FILE_COLS: {
             onChange={(v) => setFiles((p) => ({ ...p, arq_opex_estrategia: v }))}
           />
           <p className="col-span-full text-xs text-muted-foreground">
-            Demanda, perdas, OPEX do sistema e CAPEX de perdas valem para todas as fontes e são cadastrados no
-            bloco "Dados do sistema para simulação". Qualquer outro CAPEX deve entrar no arquivo de CAPEX Estratégias.
+            Demanda, perdas e OPEX do sistema valem para todas as fontes e são cadastrados no
+            bloco "Dados do sistema para simulação"; o CAPEX de perdas é informado nos Parâmetros da simulação.
+            Qualquer outro CAPEX deve entrar no arquivo de CAPEX Estratégias.
           </p>
 
           <div className="col-span-full mt-2">

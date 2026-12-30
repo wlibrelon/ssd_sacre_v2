@@ -12,9 +12,10 @@
 //   índice                : min(1, distribuído ÷ demanda)
 //   CAPEX                 : CAPEX das estratégias (de cada fonte: somado entre
 //                           fontes, média das linhas de uma mesma fonte) +
-//                           CAPEX de perdas (do sistema:
-//                           média das linhas que têm valor — todas as linhas
-//                           trazem o mesmo valor do arquivo do sistema)
+//                           CAPEX de perdas (valor global dos Parâmetros,
+//                           em parcelas mensais entre o início e o fim da
+//                           redução; todas as linhas do mês trazem o mesmo
+//                           valor: média das linhas que têm valor)
 //   OPEX                  : OPEX das estratégias (de cada fonte, como o CAPEX
 //                           das estratégias) + OPEX do sistema (do sistema)
 //   população             : calculada (demanda calculada) ou do arquivo de

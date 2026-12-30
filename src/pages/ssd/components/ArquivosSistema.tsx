@@ -1,5 +1,5 @@
 // Bloco "Arquivos do sistema" (Configurações → Construção de modelos para
-// simulação): arquivos de demanda, perdas, OPEX do sistema e CAPEX de perdas que
+// simulação): arquivos de demanda, perdas e OPEX do sistema que
 // valem para todas as fontes. Cada arquivo tem uma descrição — é ela que o
 // usuário vê ao escolher o arquivo nos Parâmetros da simulação.
 import { useEffect, useState } from 'react'

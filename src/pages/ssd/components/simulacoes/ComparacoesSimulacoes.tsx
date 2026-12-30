@@ -527,11 +527,37 @@ export function ComparacoesSimulacoes({
             )}
           />
           <Linha
-            rotulo="Cenário de meta de perdas"
+            rotulo="Meta de perdas"
             celulas={simulacoes.map((s) => {
               const c = s.parametros?.cenarios
-              if (modoDe(s, 'perdas') !== 'calculada' || c?.percentual_cp == null) return '—'
+              if (modoDe(s, 'perdas') !== 'calculada') return '—'
+              if (c?.perdas_meta_origem === 'valor') return c.perdas_meta != null ? `Valor livre: ${fmtNum(c.perdas_meta)} %` : '—'
+              if (c?.percentual_cp == null) return '—'
               return c.nome_cp ? `${c.nome_cp} (${fmtNum(c.percentual_cp)} %)` : `Meta de ${fmtNum(c.percentual_cp)} %`
+            })}
+          />
+          <Linha
+            rotulo="Período da redução"
+            celulas={simulacoes.map((s) => {
+              const c = s.parametros?.cenarios
+              // Antes de 29/12/2026: início geral e meta no fim do período
+              const inicio = c?.perdas_inicio ?? s.parametros?.globais?.inicio_perdas ?? null
+              const fim = c?.perdas_fim ?? null
+              if (!inicio) return '—'
+              return `${inicio} → ${fim ?? `fim do período (${s.parametros?.periodo?.ultimo ?? '—'})`}`
+            })}
+          />
+          <Linha
+            rotulo="CAPEX de perdas (valor global)"
+            celulas={simulacoes.map((s) => {
+              const c: any = s.parametros?.cenarios || {}
+              if ('capex_perdas_global' in c)
+                return c.capex_perdas_global
+                  ? formatar(c.capex_perdas_global, 'brl')
+                  : <span className="text-muted-foreground">nenhum</span>
+              // Gravadas antes: CAPEX de perdas vinha de arquivo
+              if (c.arq_capex_perdas) return `Arquivo — ${c.arq_capex_perdas}`
+              return <span className="text-muted-foreground">—</span>
             })}
           />
           {DESCRITIVOS.filter((d) => d.codigo.startsWith('perdas')).map((d) => (
@@ -540,7 +566,6 @@ export function ComparacoesSimulacoes({
           <Linha secao rotulo="Custos do sistema" />
           {(
             [
-              ['CAPEX de perdas', 'arq_capex_perdas'],
               ['OPEX do sistema', 'arq_opex'],
             ] as const
           ).map(([rotulo, campo]) => (

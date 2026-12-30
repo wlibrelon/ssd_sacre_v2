@@ -29,6 +29,7 @@ import {
   type TipoArquivoSistema,
 } from './arquivosSistema'
 import { agregarPorTempo, calcularIndicadores, mediaComValor, serieParaGravar } from './resultadosSimulacao'
+import { distribuirCapexPerdas, mesesEntre, normalizarMes, perdasNoMes } from './perdasSimulacao'
 import {
   METRICAS,
   calcularSeriesIndicadores,
@@ -102,13 +103,15 @@ const TEXTO_INDICE_SEGURANCA =
 const TEXTO_DEMANDA_AUTOMATICA =
   'A demanda de cada mês é calculada pelo sistema: a população inicial cresce a cada ano conforme o cenário de demanda e é multiplicada pelo consumo per capita do cenário de consumo.'
 const TEXTO_PERDAS_AUTOMATICAS =
-  'O percentual de perdas é calculado pelo sistema: mantém-se no valor inicial até o início da redução e, a partir dele, diminui de forma linear até a meta do cenário de perdas no fim do período simulado.'
+  'O percentual de perdas é calculado pelo sistema: fica no valor inicial até o início da redução, varia de forma linear até atingir a meta no mês final da redução e depois se mantém na meta. Sem mês final, a meta é atingida no fim do período simulado.'
 
 // ── Textos de ajuda exibidos abaixo dos campos da aba "Parâmetros da simulação" ──
 const AJUDA_POP_INICIAL = 'População atendida no início do período simulado.'
 const AJUDA_PERC_INICIAL_PERDAS = 'Perdas na distribuição no início do período.'
-const AJUDA_INICIO_PERDAS =
-  'Mês em que começa a redução (AAAA/MM). Antes dele, as perdas ficam no percentual inicial.'
+const AJUDA_INICIO_PERDAS = 'AAAA/MM. Antes dele, as perdas ficam no percentual inicial.'
+const AJUDA_FIM_PERDAS = 'AAAA/MM em que a meta é atingida. Vazio = fim do período simulado.'
+const AJUDA_CAPEX_PERDAS =
+  'Investimento total (R$) para reduzir as perdas, distribuído em parcelas mensais iguais entre o início e o mês final da redução.'
 const AJUDA_LIMIAR_ALERTA = 'Abaixo deste valor: Alerta. Igual ou acima: Seguro.'
 const AJUDA_LIMIAR_CRISE = 'Abaixo deste valor: Crise.'
 const AJUDA_TAXA_DESCONTO =
@@ -128,7 +131,13 @@ type Escolhas = {
   perdas_modo: 'calculada' | 'importada'
   id_arq_perdas: number | null
   id_arq_opex: number | null
-  id_arq_capex_perdas: number | null
+  /** Perdas (desde 29/12/2026): início e fim da redução (AAAA/MM), origem e
+   * valor da meta, CAPEX de perdas global (R$) */
+  perdas_inicio: string | null
+  perdas_fim: string | null
+  perdas_meta_origem: 'cenario' | 'valor'
+  perdas_meta_valor: number | null
+  capex_perdas_global: number | null
   /** Ordem de montagem (pergunta do gestor); nulo = padrão geral */
   ordem_montagem: OrdemMontagem | null
 }
@@ -141,7 +150,11 @@ const ESCOLHAS_VAZIAS: Escolhas = {
   perdas_modo: 'calculada',
   id_arq_perdas: null,
   id_arq_opex: null,
-  id_arq_capex_perdas: null,
+  perdas_inicio: null,
+  perdas_fim: null,
+  perdas_meta_origem: 'cenario',
+  perdas_meta_valor: null,
+  capex_perdas_global: null,
   ordem_montagem: null,
 }
 
@@ -570,6 +583,54 @@ function EscolhaArquivo({
   )
 }
 
+// Campo de mês (AAAA/MM). Aceita "2027", "2027-3", "2027/03"; normaliza ao sair
+function CampoMes({
+  label,
+  valor,
+  onChange,
+  ajuda,
+  selo,
+  placeholder = 'AAAA/MM',
+}: {
+  label: string
+  valor: string | null
+  onChange: (v: string | null) => void
+  ajuda?: string
+  selo?: React.ReactNode
+  placeholder?: string
+}) {
+  const [texto, setTexto] = useState(valor ?? '')
+  useEffect(() => setTexto(valor ?? ''), [valor])
+  const invalido = texto.trim() !== '' && normalizarMes(texto) === null
+  return (
+    <div className="space-y-1">
+      <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+        {label}
+        {selo}
+      </label>
+      <Input
+        value={texto}
+        placeholder={placeholder}
+        onChange={(e) => setTexto(e.target.value)}
+        onBlur={() => {
+          const n = normalizarMes(texto)
+          if (texto.trim() === '') onChange(null)
+          else if (n) {
+            setTexto(n)
+            onChange(n)
+          }
+        }}
+        className={invalido ? 'border-red-400' : ''}
+      />
+      {invalido ? (
+        <p className="text-[11px] text-red-600">Use o formato AAAA/MM (ex.: 2027/01).</p>
+      ) : (
+        ajuda && <p className="text-[11px] text-muted-foreground">{ajuda}</p>
+      )}
+    </div>
+  )
+}
+
 function SimField({
   label,
   field,
@@ -933,7 +994,13 @@ export default function Cenarios() {
         perdas_modo: row?.perdas_modo === 'importada' ? 'importada' : 'calculada',
         id_arq_perdas: row?.id_arq_perdas ?? null,
         id_arq_opex: row?.id_arq_opex ?? null,
-        id_arq_capex_perdas: row?.id_arq_capex_perdas ?? null,
+        // Início da redução: escolha do usuário; na primeira vez, o valor que
+        // era o parâmetro geral
+        perdas_inicio: normalizarMes(row?.perdas_inicio) ?? normalizarMes(simObj.inicio_perdas),
+        perdas_fim: normalizarMes(row?.perdas_fim),
+        perdas_meta_origem: row?.perdas_meta_origem === 'valor' ? 'valor' : 'cenario',
+        perdas_meta_valor: row?.perdas_meta_valor ?? null,
+        capex_perdas_global: row?.capex_perdas_global ?? null,
         ordem_montagem:
           row?.ordem_montagem === 'estrategias' || row?.ordem_montagem === 'cenarios' ? row.ordem_montagem : null,
       })
@@ -1251,26 +1318,35 @@ export default function Cenarios() {
     return new Date(a, m, 0).getDate()
   }
 
+  /** Meta de perdas (%): o cenário do cadastro ou o valor digitado */
+  const metaPerdas = (cp?: any): number | null => {
+    if (escolhas.perdas_meta_origem === 'valor')
+      return escolhas.perdas_meta_valor != null && Number.isFinite(Number(escolhas.perdas_meta_valor))
+        ? Number(escolhas.perdas_meta_valor)
+        : null
+    const c = cp ?? cenario_perdas.find((x: any) => x.id_cp === escolhas.id_cp)
+    return c?.percentual != null ? Number(c.percentual) : null
+  }
+
   const aplicarCalculosModulares = (data: any[], sim: any, cd: any, cc: any, cp: any) => {
     const tempos = Array.from(new Set(data.map((d) => d.tempo))).sort()
     const pop_inicial = sim?.pop_inicial || 0
     const vol_hab = cc?.vol_hab || 0
     const perc_demanda = cd?.percentual || 0
-    const perc_inicial_perdas = sim?.perc_inicial_perdas || 0
-    const inicio_perdas = sim?.inicio_perdas || ''
-    const perc_final_perdas = cp?.percentual || 0
-    const temposNorm = tempos.map((t: any) => (t ? t.replace(/\//g, '-') : ''))
-    const inicio_perdas_norm = inicio_perdas ? inicio_perdas.replace(/\//g, '-') : ''
-    const startPerdasIdx = temposNorm.findIndex((t: any) => t >= inicio_perdas_norm)
-    const totalStepsPerdas = startPerdasIdx >= 0 ? tempos.length - 1 - startPerdasIdx : 0
-    const perdasStep =
-      totalStepsPerdas > 0 ? (perc_inicial_perdas - perc_final_perdas) / totalStepsPerdas : 0
+    // Perdas: inicial (geral) → meta, entre o início e o mês final da redução
+    // (escolhas do usuário; sem mês final, o último mês simulado)
+    const perc_inicial_perdas = Number(sim?.perc_inicial_perdas) || 0
+    const curvaPerdas = {
+      inicial: perc_inicial_perdas,
+      meta: metaPerdas(cp) ?? perc_inicial_perdas,
+      inicio: escolhas.perdas_inicio || tempos[0] || '',
+      fim: escolhas.perdas_fim || tempos[tempos.length - 1] || '',
+    }
     return data.map((row) => {
       let rowDemanda = row.demanda || 0
       let rowPerdas = row.perdas || 0
       // Demanda importada: mantém a população do arquivo (se houver)
       let populacao_calculada = row.populacao_calculada || 0
-      const tIdx = tempos.indexOf(row.tempo)
       if (escolhas.demanda_modo === 'calculada' && cd && cc) {
         const ano_inicial = parseInt((tempos[0] || '0').split(/[-/]/)[0])
         const row_ano = parseInt((row.tempo || '0').split(/[-/]/)[0])
@@ -1280,17 +1356,8 @@ export default function Cenarios() {
         // Conversão: L/hab./dia × dias do mês ÷ 1000 = m³/hab./mês.
         rowDemanda = popAtual * ((vol_hab * diasNoMes(row.tempo)) / 1000)
       }
-      if (escolhas.perdas_modo === 'calculada' && cp) {
-        if (startPerdasIdx === -1 || tIdx <= startPerdasIdx) {
-          rowPerdas = perc_inicial_perdas
-        } else {
-          const passos = tIdx - startPerdasIdx
-          rowPerdas = perc_inicial_perdas - perdasStep * passos
-          if (perc_inicial_perdas >= perc_final_perdas && rowPerdas < perc_final_perdas)
-            rowPerdas = perc_final_perdas
-          else if (perc_inicial_perdas < perc_final_perdas && rowPerdas > perc_final_perdas)
-            rowPerdas = perc_final_perdas
-        }
+      if (escolhas.perdas_modo === 'calculada') {
+        rowPerdas = perdasNoMes(row.tempo, curvaPerdas)
       }
       return { ...row, demanda: rowDemanda, perdas: rowPerdas, populacao_calculada }
     })
@@ -1385,7 +1452,6 @@ export default function Cenarios() {
         ['demanda', escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null],
         ['perdas', escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null],
         ['opex', escolhas.id_arq_opex],
-        ['capex_perdas', escolhas.id_arq_capex_perdas],
       ]
       await Promise.all(
         pedir
@@ -1403,6 +1469,20 @@ export default function Cenarios() {
     const semCobertura = (Object.entries(seriesSistema) as [string, Record<string, number>][])
       .filter(([, mapa]) => temposExec.some((t) => !(t in mapa)))
       .map(([chave]) => ({ demanda: 'demanda', perdas: 'perdas', opex: 'OPEX', capex: 'CAPEX', capex_perdas: 'CAPEX de perdas' })[chave])
+    // CAPEX de perdas: valor global em parcelas mensais entre o início e o fim
+    // da redução (só os meses dentro do período simulado entram)
+    temposExec.sort()
+    const capexPerdas = distribuirCapexPerdas(
+      temposExec,
+      Number(escolhas.capex_perdas_global) || 0,
+      escolhas.perdas_inicio || temposExec[0] || '',
+      escolhas.perdas_fim || temposExec[temposExec.length - 1] || '',
+    )
+    if (capexPerdas.foraDoPeriodo > 0.5 && (Number(escolhas.capex_perdas_global) || 0) > 0)
+      toast.warning(
+        `CAPEX de perdas: ${capexPerdas.mesesNoPeriodo} de ${capexPerdas.mesesJanela} parcelas estão no período simulado; ${capexPerdas.foraDoPeriodo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} ficam fora da simulação.`,
+        { duration: 8000 },
+      )
     if (semCobertura.length > 0)
       toast.warning(
         `Os arquivos de ${semCobertura.join(', ')} não cobrem todo o período simulado; os meses sem dado entram com 0.`,
@@ -1412,7 +1492,7 @@ export default function Cenarios() {
       ...row,
       demanda: seriesSistema.demanda ? (seriesSistema.demanda[row.tempo] ?? 0) : 0,
       perdas: seriesSistema.perdas ? (seriesSistema.perdas[row.tempo] ?? 0) : 0,
-      capex_perdas: seriesSistema.capex_perdas ? (seriesSistema.capex_perdas[row.tempo] ?? 0) : 0,
+      capex_perdas: capexPerdas.porTempo[row.tempo] ?? 0,
       opex_sistema: seriesSistema.opex ? (seriesSistema.opex[row.tempo] ?? 0) : 0,
       opex_estrategia: Number(row.opex_estrategia) || 0,
       populacao_calculada: popSistema ? (popSistema[row.tempo] ?? 0) : 0,
@@ -1564,6 +1644,11 @@ export default function Cenarios() {
           id_cp: escolhas.id_cp,
           nome_cp: cpSel?.nome_cenario_perdas?.trim() || null,
           percentual_cp: cpSel?.percentual ?? null,
+          perdas_meta_origem: escolhas.perdas_meta_origem,
+          perdas_meta: escolhas.perdas_modo === 'calculada' ? metaPerdas(cpSel) : null,
+          perdas_inicio: escolhas.perdas_inicio,
+          perdas_fim: escolhas.perdas_fim,
+          capex_perdas_global: Number(escolhas.capex_perdas_global) || null,
           demanda_modo: escolhas.demanda_modo,
           id_arq_demanda: escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null,
           arq_demanda: escolhas.demanda_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_demanda)?.descricao ?? null) : null,
@@ -1572,8 +1657,6 @@ export default function Cenarios() {
           arq_perdas: escolhas.perdas_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_perdas)?.descricao ?? null) : null,
           id_arq_opex: escolhas.id_arq_opex,
           arq_opex: arquivoPorId(escolhas.id_arq_opex)?.descricao ?? null,
-          id_arq_capex_perdas: escolhas.id_arq_capex_perdas,
-          arq_capex_perdas: arquivoPorId(escolhas.id_arq_capex_perdas)?.descricao ?? null,
         },
         periodo: {
           ano_inicio: filters.ano_inicio ? Number(filters.ano_inicio) : null,
@@ -1803,10 +1886,10 @@ export default function Cenarios() {
     </LineChart>
   )
 
-  const fmtNum = (v: any) =>
+  const fmtNum = (v: any, casas = 2) =>
     v === null || v === undefined || v === ''
       ? '–'
-      : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+      : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas })
 
   // Há alterações nos parâmetros ainda não salvas? A simulação usa sempre a
   // configuração salva (simObj), então a execução fica bloqueada até salvar.
@@ -1845,8 +1928,8 @@ export default function Cenarios() {
     const vazio = (v: any) => v === '' || v === null || v === undefined
     if (escolhas.demanda_modo === 'calculada' && vazio(simEdit.pop_inicial))
       return 'Demanda calculada: informe a população inicial.'
-    if (escolhas.perdas_modo === 'calculada' && (vazio(simEdit.perc_inicial_perdas) || vazio(simEdit.inicio_perdas)))
-      return 'Perdas calculadas: informe o percentual inicial e o início da redução.'
+    if (escolhas.perdas_modo === 'calculada' && vazio(simEdit.perc_inicial_perdas))
+      return 'Perdas calculadas: informe o percentual inicial.'
     return null
   })()
   const erroParametros = erroLimiares || erroAuto
@@ -1860,8 +1943,16 @@ export default function Cenarios() {
       return 'Demanda calculada: escolha os cenários de crescimento populacional e de consumo em Parâmetros da simulação → Demandas e perdas.'
     if (escolhas.demanda_modo === 'importada' && !arquivoPorId(escolhas.id_arq_demanda))
       return 'Demanda importada: escolha o arquivo de demanda em Parâmetros da simulação → Demandas e perdas.'
-    if (escolhas.perdas_modo === 'calculada' && !escolhas.id_cp)
-      return 'Perdas calculadas: escolha o cenário de meta de perdas em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.perdas_modo === 'calculada' && !escolhas.perdas_inicio)
+      return 'Perdas calculadas: informe o início da redução (AAAA/MM) em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.perdas_modo === 'calculada' && metaPerdas() === null)
+      return escolhas.perdas_meta_origem === 'valor'
+        ? 'Perdas calculadas: digite a meta de perdas (%) em Parâmetros da simulação → Demandas e perdas.'
+        : 'Perdas calculadas: escolha o cenário de meta de perdas em Parâmetros da simulação → Demandas e perdas.'
+    if (escolhas.perdas_inicio && escolhas.perdas_fim && mesesEntre(escolhas.perdas_inicio, escolhas.perdas_fim) <= 0)
+      return 'Perdas: o mês final da redução deve ser posterior ao início.'
+    if ((Number(escolhas.capex_perdas_global) || 0) > 0 && !escolhas.perdas_inicio)
+      return 'CAPEX de perdas: informe o início da redução (AAAA/MM) — o valor é distribuído entre o início e o fim da redução.'
     if (escolhas.perdas_modo === 'importada' && !arquivoPorId(escolhas.id_arq_perdas))
       return 'Perdas importadas: escolha o arquivo de perdas em Parâmetros da simulação → Demandas e perdas.'
     return null
@@ -2032,7 +2123,11 @@ export default function Cenarios() {
       perdas_modo: c.perdas_modo === 'importada' && existe(c.id_arq_perdas) ? 'importada' : 'calculada',
       id_arq_perdas: existe(c.id_arq_perdas),
       id_arq_opex: existe(c.id_arq_opex),
-      id_arq_capex_perdas: existe(c.id_arq_capex_perdas),
+      perdas_inicio: normalizarMes(c.perdas_inicio) ?? normalizarMes(s.parametros?.globais?.inicio_perdas) ?? prev.perdas_inicio,
+      perdas_fim: normalizarMes(c.perdas_fim),
+      perdas_meta_origem: c.perdas_meta_origem === 'valor' ? 'valor' : 'cenario',
+      perdas_meta_valor: c.perdas_meta_origem === 'valor' ? (c.perdas_meta ?? null) : prev.perdas_meta_valor,
+      capex_perdas_global: c.capex_perdas_global ?? null,
     }))
     const per: any = s.parametros?.periodo || {}
     setFilters((f: any) => ({ ...f, ano_inicio: per.ano_inicio ?? undefined, ano_fim: per.ano_fim ?? undefined }))
@@ -2758,7 +2853,7 @@ export default function Cenarios() {
                     <TabsList className="flex-wrap h-auto">
                       {(
                         [
-                          ['demandas_perdas', 'Demandas e perdas', ['pop_inicial', 'perc_inicial_perdas', 'inicio_perdas']],
+                          ['demandas_perdas', 'Demandas e perdas', ['pop_inicial', 'perc_inicial_perdas']],
                           ['custos', 'CAPEX e OPEX', ['taxa_desconto']],
                           ['seguranca', 'Segurança hídrica', ['limiar_alerta', 'limiar_crise', 'limiar_colapso']],
                         ] as [string, string, string[]][]
@@ -2900,7 +2995,7 @@ export default function Cenarios() {
                           {escolhas.perdas_modo === 'calculada' ? (
                             <div className="space-y-3 pt-3 border-t">
                               <p className="text-xs text-muted-foreground">{TEXTO_PERDAS_AUTOMATICAS}</p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <SimField
                                   label="Perc. Inicial de Perdas (%)"
                                   field="perc_inicial_perdas"
@@ -2910,49 +3005,176 @@ export default function Cenarios() {
                                   simEdit={simEdit}
                                   setSimEdit={setSimEdit}
                                 />
-                                <SimField
-                                  label="Início da Redução de Perdas"
-                                  field="inicio_perdas"
-                                  type="text"
+                                <CampoMes
+                                  label="Início da redução"
+                                  valor={escolhas.perdas_inicio}
+                                  onChange={(v) => setEscolhas((p) => ({ ...p, perdas_inicio: v }))}
                                   ajuda={AJUDA_INICIO_PERDAS}
-                                  selo={<SeloGeral />}
-                                  simEdit={simEdit}
-                                  setSimEdit={setSimEdit}
+                                  selo={<SeloSua />}
+                                />
+                                <CampoMes
+                                  label="Mês final da redução"
+                                  valor={escolhas.perdas_fim}
+                                  onChange={(v) => setEscolhas((p) => ({ ...p, perdas_fim: v }))}
+                                  ajuda={AJUDA_FIM_PERDAS}
+                                  selo={<SeloSua />}
+                                  placeholder={filters.ano_fim ? `${filters.ano_fim}/12 (fim do período)` : 'fim do período'}
                                 />
                               </div>
-                              <div className="space-y-1">
+                              <div className="space-y-2">
                                 <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-                                  Cenário de meta de perdas (%) <SeloSua />
+                                  Meta de perdas (percentual final) <SeloSua />
                                 </label>
-                                <NativeSelect
-                                  className="w-full"
-                                  options={cenario_perdas.map((o: any) => ({
-                                    value: o.id_cp,
-                                    label: o.nome_cenario_perdas?.trim()
-                                      ? `${o.nome_cenario_perdas} (${fmtNum(o.percentual)} %)`
-                                      : rotuloCenario('perdas', o),
-                                  }))}
-                                  value={escolhas.id_cp ?? ''}
-                                  onChange={(v: any) =>
-                                    setEscolhas((prev) => ({ ...prev, id_cp: v === '' || v === null ? null : parseInt(v) }))
-                                  }
-                                  placeholder="Cenário Perdas"
+                                <div className="flex flex-wrap gap-4 text-sm">
+                                  {(
+                                    [
+                                      ['cenario', 'Cenário do cadastro'],
+                                      ['valor', 'Outro valor'],
+                                    ] as const
+                                  ).map(([v, r]) => (
+                                    <label key={v} className="flex items-center gap-1.5 cursor-pointer">
+                                      <input
+                                        type="radio"
+                                        name="perdas_meta_origem"
+                                        checked={escolhas.perdas_meta_origem === v}
+                                        onChange={() => setEscolhas((p) => ({ ...p, perdas_meta_origem: v }))}
+                                      />
+                                      {r}
+                                    </label>
+                                  ))}
+                                </div>
+                                {escolhas.perdas_meta_origem === 'cenario' ? (
+                                  <>
+                                    <NativeSelect
+                                      className="w-full"
+                                      options={cenario_perdas.map((o: any) => ({
+                                        value: o.id_cp,
+                                        label: o.nome_cenario_perdas?.trim()
+                                          ? `${o.nome_cenario_perdas} (${fmtNum(o.percentual)} %)`
+                                          : rotuloCenario('perdas', o),
+                                      }))}
+                                      value={escolhas.id_cp ?? ''}
+                                      onChange={(v: any) =>
+                                        setEscolhas((prev) => ({ ...prev, id_cp: v === '' || v === null ? null : parseInt(v) }))
+                                      }
+                                      placeholder="Cenário Perdas"
+                                    />
+                                    <DescricaoCenario
+                                      item={cenario_perdas.find((o: any) => String(o.id_cp) === String(escolhas.id_cp))}
+                                    />
+                                  </>
+                                ) : (
+                                  <Input
+                                    type="number"
+                                    step="0.1"
+                                    min={0}
+                                    max={100}
+                                    className="max-w-[200px]"
+                                    placeholder="Meta (%)"
+                                    value={escolhas.perdas_meta_valor ?? ''}
+                                    onChange={(e) =>
+                                      setEscolhas((p) => ({
+                                        ...p,
+                                        perdas_meta_valor: e.target.value === '' ? null : Number(e.target.value),
+                                      }))
+                                    }
+                                  />
+                                )}
+                              </div>
+                              {(() => {
+                                // Resumo da curva de perdas
+                                const ini = Number(simEdit?.perc_inicial_perdas)
+                                const meta = metaPerdas()
+                                const inicio = escolhas.perdas_inicio
+                                const fimPeriodo = filters.ano_fim ? `${filters.ano_fim}/12` : null
+                                const fim = escolhas.perdas_fim || fimPeriodo
+                                if (!Number.isFinite(ini) || meta === null || !inicio || !fim) return null
+                                const total = mesesEntre(inicio, fim)
+                                if (total <= 0) return null
+                                const passo = (meta - ini) / total
+                                const alem = fimPeriodo && escolhas.perdas_fim && mesesEntre(fimPeriodo, escolhas.perdas_fim) > 0
+                                const noFim = alem
+                                  ? perdasNoMes(fimPeriodo!, { inicial: ini, meta, inicio, fim })
+                                  : null
+                                return (
+                                  <p className={`text-[11px] ${alem ? 'text-amber-700' : 'text-slate-600'}`}>
+                                    Perdas: {fmtNum(ini, 1)} % até {inicio} → {fmtNum(meta, 1)} % em {fim} (
+                                    {passo <= 0 ? '−' : '+'}
+                                    {fmtNum(Math.abs(passo), 3)} p.p. por mês, {total} meses)
+                                    {alem
+                                      ? `. O mês final é posterior ao período simulado: no fim do período (${fimPeriodo}) as perdas estarão em ${fmtNum(noFim, 1)} %.`
+                                      : '; depois, constante na meta.'}
+                                  </p>
+                                )
+                              })()}
+                            </div>
+                          ) : (
+                            <div className="space-y-3 pt-3 border-t">
+                              <EscolhaArquivo
+                                rotulo="Arquivo de perdas"
+                                arquivos={arquivosDoTipo('perdas')}
+                                valor={escolhas.id_arq_perdas}
+                                anoInicio={filters.ano_inicio}
+                                anoFim={filters.ano_fim}
+                                onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_perdas: id }))}
+                              />
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <CampoMes
+                                  label="Início do investimento em perdas"
+                                  valor={escolhas.perdas_inicio}
+                                  onChange={(v) => setEscolhas((p) => ({ ...p, perdas_inicio: v }))}
+                                  ajuda="AAAA/MM. Usado para distribuir o CAPEX de perdas."
+                                  selo={<SeloSua />}
                                 />
-                                <DescricaoCenario
-                                  item={cenario_perdas.find((o: any) => String(o.id_cp) === String(escolhas.id_cp))}
+                                <CampoMes
+                                  label="Fim do investimento em perdas"
+                                  valor={escolhas.perdas_fim}
+                                  onChange={(v) => setEscolhas((p) => ({ ...p, perdas_fim: v }))}
+                                  ajuda="AAAA/MM. Vazio = fim do período simulado."
+                                  selo={<SeloSua />}
+                                  placeholder={filters.ano_fim ? `${filters.ano_fim}/12 (fim do período)` : 'fim do período'}
                                 />
                               </div>
                             </div>
-                          ) : (
-                            <EscolhaArquivo
-                              rotulo="Arquivo de perdas"
-                              arquivos={arquivosDoTipo('perdas')}
-                              valor={escolhas.id_arq_perdas}
-                              anoInicio={filters.ano_inicio}
-                              anoFim={filters.ano_fim}
-                              onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_perdas: id }))}
-                            />
                           )}
+
+                          {/* CAPEX de perdas: valor global distribuído no período da redução */}
+                          <div className="space-y-1 pt-3 border-t">
+                            <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                              CAPEX de perdas — valor global (R$) <SeloSua />
+                            </label>
+                            <Input
+                              type="number"
+                              min={0}
+                              step="1000"
+                              className="max-w-[260px]"
+                              placeholder="0 = sem CAPEX de perdas"
+                              value={escolhas.capex_perdas_global ?? ''}
+                              onChange={(e) =>
+                                setEscolhas((p) => ({
+                                  ...p,
+                                  capex_perdas_global: e.target.value === '' ? null : Math.max(0, Number(e.target.value)),
+                                }))
+                              }
+                            />
+                            {(() => {
+                              const g = Number(escolhas.capex_perdas_global) || 0
+                              if (g <= 0) return <p className="text-[11px] text-muted-foreground">{AJUDA_CAPEX_PERDAS}</p>
+                              const inicio = escolhas.perdas_inicio
+                              const fim = escolhas.perdas_fim || (filters.ano_fim ? `${filters.ano_fim}/12` : null)
+                              if (!inicio || !fim)
+                                return <p className="text-[11px] text-amber-700">Informe o início da redução para distribuir o valor.</p>
+                              const meses = mesesEntre(inicio, fim) + 1
+                              if (meses <= 0) return null
+                              const brl = (v: number) =>
+                                v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
+                              return (
+                                <p className="text-[11px] text-slate-600">
+                                  {brl(g / meses)} por mês em {meses} meses ({inicio} a {fim}).
+                                </p>
+                              )
+                            })()}
+                          </div>
                         </div>
                       </div>
                     </TabsContent>
@@ -2965,20 +3187,11 @@ export default function Cenarios() {
                           <SeloSua />
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          Arquivos que valem para todas as fontes. Escolha "Nenhum" para simular sem aquele custo. O CAPEX e
-                          o OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre; qualquer outro CAPEX deve
-                          ser incluído como CAPEX de estratégia.
+                          Arquivo que vale para todas as fontes. Escolha "Nenhum" para simular sem esse custo. O CAPEX e o
+                          OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre; o CAPEX de perdas é informado
+                          em Demandas e perdas; qualquer outro CAPEX deve ser incluído como CAPEX de estratégia.
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <EscolhaArquivo
-                            rotulo="CAPEX de perdas"
-                            arquivos={arquivosDoTipo('capex_perdas')}
-                            valor={escolhas.id_arq_capex_perdas}
-                            anoInicio={filters.ano_inicio}
-                            anoFim={filters.ano_fim}
-                            permiteNenhum
-                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_capex_perdas: id }))}
-                          />
                           <EscolhaArquivo
                             rotulo="OPEX do sistema"
                             arquivos={arquivosDoTipo('opex')}

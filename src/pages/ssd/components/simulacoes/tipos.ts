@@ -46,6 +46,12 @@ export type ParametrosGravados = {
     arq_capex?: string | null
     id_arq_capex_perdas?: number | null
     arq_capex_perdas?: string | null
+    // Desde 29/12/2026: perdas por usuário e CAPEX de perdas global
+    perdas_meta_origem?: 'cenario' | 'valor'
+    perdas_meta?: number | null
+    perdas_inicio?: string | null
+    perdas_fim?: string | null
+    capex_perdas_global?: number | null
   }
   periodo?: {
     ano_inicio?: number | null
@@ -71,6 +77,8 @@ export type SimulacaoGravada = {
 }
 
 /** Parâmetros gerais cujo valor atual é comparado ao gravado (aviso de mudança).
+ * O início da redução de perdas deixou de ser geral (29/12/2026): é escolha do
+ * usuário e fica em parametros.cenarios.perdas_inicio.
  * O modo da demanda e das perdas (calculada/importada) deixou de ser geral:
  * é escolha de cada usuário e fica em parametros.cenarios. */
 export const PARAMETROS_GERAIS: { campo: keyof NonNullable<ParametrosGravados['globais']>; nome: string }[] = [
@@ -79,7 +87,6 @@ export const PARAMETROS_GERAIS: { campo: keyof NonNullable<ParametrosGravados['g
   { campo: 'limiar_colapso', nome: 'Limiar de colapso' },
   { campo: 'pop_inicial', nome: 'População inicial' },
   { campo: 'perc_inicial_perdas', nome: 'Perc. inicial de perdas' },
-  { campo: 'inicio_perdas', nome: 'Início da redução de perdas' },
   { campo: 'taxa_desconto', nome: 'Taxa de desconto' },
 ]
 

@@ -20,7 +20,6 @@ export function GrupoUpload() {
     'demandas',
     'capex_estrategias',
     'opex_estrategias',
-    'capex_perdas',
     'opex',
     'indicadores',
     'mapas_shape',
