@@ -21,6 +21,7 @@ export function GrupoUpload() {
     'capex_estrategias',
     'opex_estrategias',
     'opex',
+    'capex',
     'indicadores',
     'mapas_shape',
     'mapas_raster',

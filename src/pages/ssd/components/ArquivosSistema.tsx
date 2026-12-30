@@ -1,5 +1,5 @@
 // Bloco "Arquivos do sistema" (Configurações → Construção de modelos para
-// simulação): arquivos de demanda, perdas e OPEX do sistema que
+// simulação): arquivos de demanda, perdas, OPEX e CAPEX do sistema que
 // valem para todas as fontes. Cada arquivo tem uma descrição — é ela que o
 // usuário vê ao escolher o arquivo nos Parâmetros da simulação.
 import { useEffect, useState } from 'react'
@@ -7,11 +7,13 @@ import { supabase } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Pencil, RefreshCw, Trash2, Check, X } from 'lucide-react'
+import { Pencil, RefreshCw, Trash2, Check, X, Download } from 'lucide-react'
 import { FileSelectDialog, lerNumero } from './Importacao'
 import { normalizarTempo } from '../indicadoresSimulacao'
 import {
   TIPOS_ARQUIVO_SISTEMA,
+  colunasItens,
+  lerItens,
   listarArquivosSistema,
   nomeTipoArquivo,
   type ArquivoSistema,
@@ -32,9 +34,94 @@ async function lerCSV(arquivo: string) {
   if (linhas.length < 2) throw new Error('O arquivo não tem dados')
   const sep = (linhas[0].match(/;/g) || []).length >= (linhas[0].match(/,/g) || []).length ? ';' : ','
   const cabecalho = linhas[0].split(sep).map(limparCelula)
+  // Sem coluna tempo: só é válido no formato "itens" (CAPEX/OPEX), conferido por quem chama
   const iTempo = cabecalho.findIndex((h) => h.toLowerCase().includes('tempo'))
-  if (iTempo < 0) throw new Error(`Coluna "tempo" não encontrada. Colunas: ${cabecalho.join(', ')}`)
   return { cabecalho, iTempo, dados: linhas.slice(1).map((l) => l.split(sep)) }
+}
+
+const erroSemTempo = (cabecalho: string[], tipo: string) =>
+  tipo === 'capex' || tipo === 'opex'
+    ? `Formato não reconhecido. Use a série mensal (colunas tempo e valor) ou a lista de itens (colunas descricao, ${
+        tipo === 'opex' ? 'valor_mensal' : 'valor'
+      }, inicio, fim). Colunas do arquivo: ${cabecalho.join(', ')}`
+    : `Coluna "tempo" não encontrada. Colunas: ${cabecalho.join(', ')}`
+
+// ── Orientação e modelos para baixar ──
+const MODELOS: Record<string, { serie: string; itens?: string }> = {
+  demanda: { serie: 'tempo,demanda,populacao\n2026/01,2563985.31,391740\n2026/02,2565012.10,392010\n' },
+  perdas: { serie: 'tempo,perdas\n2026/01,40\n2026/02,39.8\n' },
+  opex: {
+    serie: 'tempo,opex\n2026/01,350000\n2026/02,350000\n',
+    itens: 'descricao,valor_mensal,inicio,fim\nOperação da nova ETA,350000,2030/07,\nManutenção de reservatórios,42000,2027/01,2035/12\n',
+  },
+  capex: {
+    serie: 'tempo,capex\n2027/01,500000\n2027/02,500000\n',
+    itens:
+      'descricao,valor,inicio,fim\nReservatório Jardim Bela Vista,12000000,2027/01,2028/12\nAmpliação da ETA,45000000,2027/07,2030/06\nMacromedição e setorização,8500000,2026/03,2027/02\n',
+  },
+}
+
+function baixarModelo(nome: string, conteudo: string) {
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + conteudo], { type: 'text/csv;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = nome
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function FormatosAceitos({ tipo }: { tipo: TipoArquivoSistema }) {
+  const m = MODELOS[tipo]
+  const exemploSerie = m.serie.split('\n').slice(0, 3).join('\n')
+  const exemploItens = m.itens?.split('\n').slice(0, 3).join('\n')
+  const regraItens =
+    tipo === 'capex'
+      ? 'valor = valor global do investimento (R$), dividido em parcelas mensais iguais de inicio a fim; sem fim = desembolso único no mês de início.'
+      : 'valor_mensal = custo por mês (R$); sem fim = até o fim do período simulado.'
+  return (
+    <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-slate-700 space-y-2">
+      <p className="font-semibold text-sky-900">Formatos aceitos — CSV separado por vírgula ou ponto e vírgula</p>
+      <div className={`grid gap-3 ${m.itens ? 'md:grid-cols-2' : ''}`}>
+        <div className="space-y-1">
+          <p className="font-medium">{m.itens ? '1) Série mensal' : 'Série mensal'}</p>
+          <pre className="rounded bg-white border px-2 py-1 font-mono text-[11px] whitespace-pre overflow-x-auto">{exemploSerie}</pre>
+          <p className="text-[11px] text-slate-600">
+            Coluna <span className="font-mono">tempo</span> (AAAA/MM) e uma coluna de valores
+            {tipo === 'demanda' ? '; a coluna de população é opcional' : ''}.
+          </p>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-primary hover:underline"
+            onClick={() => baixarModelo(`modelo_${tipo}_serie.csv`, m.serie)}
+          >
+            <Download className="w-3.5 h-3.5" /> Baixar modelo
+          </button>
+        </div>
+        {m.itens && (
+          <div className="space-y-1">
+            <p className="font-medium">2) Lista de itens (uma linha por {tipo === 'capex' ? 'investimento' : 'custo'})</p>
+            <pre className="rounded bg-white border px-2 py-1 font-mono text-[11px] whitespace-pre overflow-x-auto">{exemploItens}</pre>
+            <p className="text-[11px] text-slate-600">
+              inicio e fim em AAAA/MM; {regraItens}
+            </p>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-primary hover:underline"
+              onClick={() => baixarModelo(`modelo_${tipo}_itens.csv`, m.itens!)}
+            >
+              <Download className="w-3.5 h-3.5" /> Baixar modelo
+            </button>
+          </div>
+        )}
+      </div>
+      {tipo === 'capex' && (
+        <p className="text-[11px] text-slate-600">
+          O CAPEX do sistema entra só nos custos (VPL, custo por habitante, matriz): não altera a água disponível.
+          Investimentos que aumentam a oferta (poços, barramentos…) devem ser estratégias, nos modelos.
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** Coluna de população de um arquivo de demanda: a primeira cujo título tem "popula". */
@@ -45,6 +132,34 @@ const acharColunaPop = (colunas: string[]) => colunas.find((c) => c.toLowerCase(
  * a informada no cadastro ou, se não houver, a que tiver "popula" no título. */
 async function importarArquivo(a: { id: number; tipo: string; arquivo: string; coluna: string; coluna_pop?: string | null }) {
   const csv = await lerCSV(a.arquivo)
+  // CAPEX/OPEX no formato "itens": guarda a lista; a série é montada na simulação
+  const cItens = csv.iTempo < 0 ? colunasItens(csv.cabecalho, a.tipo) : null
+  if (cItens) {
+    const { itens, erros } = lerItens(csv.dados, cItens, lerNumero)
+    if (erros.length > 0)
+      throw new Error(`${erros.length} problema(s) no arquivo: ${erros.slice(0, 5).join(' ')}${erros.length > 5 ? ' …' : ''}`)
+    if (itens.length === 0) throw new Error('Nenhum item no arquivo')
+    const { error: eDel } = await supabase.from('dados_sistema').delete().eq('id_arquivo', a.id)
+    if (eDel) throw eDel
+    const inicios = itens.map((i) => i.inicio).sort()
+    const fins = itens.map((i) => i.fim ?? (a.tipo === 'capex' ? i.inicio : null))
+    const { error: eUpd } = await supabase
+      .from('arquivos_sistema')
+      .update({
+        formato: 'itens',
+        itens: itens as any,
+        coluna: '(itens)',
+        meses: null,
+        primeiro: inicios[0],
+        // OPEX sem fim em algum item: vale até o fim do período simulado
+        ultimo: fins.some((f) => f === null) ? null : (fins as string[]).sort()[fins.length - 1],
+        importado_em: new Date().toISOString(),
+      })
+      .eq('id', a.id)
+    if (eUpd) throw eUpd
+    return { n: itens.length, itens: true }
+  }
+  if (csv.iTempo < 0) throw new Error(erroSemTempo(csv.cabecalho, a.tipo))
   const indice = (nome: string) => csv.cabecalho.findIndex((h) => h.toLowerCase() === nome.toLowerCase())
   const iCol = indice(a.coluna)
   if (iCol < 0) throw new Error(`Coluna "${a.coluna}" não encontrada no arquivo`)
@@ -73,14 +188,17 @@ async function importarArquivo(a: { id: number; tipo: string; arquivo: string; c
     .update({
       meses: comValor.length,
       coluna_pop: colunaPop,
+      formato: 'serie',
+      itens: null,
       primeiro: comValor[0] ?? null,
       ultimo: comValor[comValor.length - 1] ?? null,
       importado_em: new Date().toISOString(),
     })
     .eq('id', a.id)
   if (eUpd) throw eUpd
-  return comValor.length
+  return { n: comValor.length, itens: false }
 }
+const resumoImportacao = (r: { n: number; itens: boolean }) => (r.itens ? `${r.n} itens` : `${r.n} meses`)
 
 export function ArquivosSistema() {
   const [lista, setLista] = useState<ArquivoSistema[]>([])
@@ -95,6 +213,9 @@ export function ArquivosSistema() {
   const [coluna, setColuna] = useState('')
   const [colunaPop, setColunaPop] = useState('')
   const [erroArquivo, setErroArquivo] = useState('')
+  // Formato detectado no arquivo escolhido ('itens' dispensa a escolha de coluna)
+  const [formatoDetectado, setFormatoDetectado] = useState<'serie' | 'itens' | null>(null)
+  const [cabecalhoLido, setCabecalhoLido] = useState<string[]>([])
 
   // Edição da descrição
   const [editando, setEditando] = useState<{ id: number; descricao: string } | null>(null)
@@ -111,6 +232,18 @@ export function ArquivosSistema() {
   useEffect(() => {
     carregar()
   }, [])
+  // Arquivo sem coluna tempo: é a lista de itens do tipo escolhido?
+  useEffect(() => {
+    if (!arquivo || cabecalhoLido.length === 0 || formatoDetectado === 'serie') return
+    if (!tipo) return setErroArquivo('')
+    if (colunasItens(cabecalhoLido, tipo)) {
+      setFormatoDetectado('itens')
+      setErroArquivo('')
+    } else {
+      setFormatoDetectado(null)
+      setErroArquivo(erroSemTempo(cabecalhoLido, tipo))
+    }
+  }, [tipo, cabecalhoLido, arquivo])
   // Demanda: sugere a coluna de população (título com "popula")
   useEffect(() => {
     setColunaPop(tipo === 'demanda' ? acharColunaPop(colunas.filter((c) => c !== coluna)) : '')
@@ -121,9 +254,17 @@ export function ArquivosSistema() {
     setColunas([])
     setColuna('')
     setErroArquivo('')
+    setFormatoDetectado(null)
+    setCabecalhoLido([])
     if (!caminho) return
     try {
       const csv = await lerCSV(caminho)
+      setCabecalhoLido(csv.cabecalho)
+      if (csv.iTempo < 0) {
+        // Sem tempo: precisa ser a lista de itens (avaliada quando o tipo é escolhido)
+        return
+      }
+      setFormatoDetectado('serie')
       const cols = csv.cabecalho.filter((c, i) => i !== csv.iTempo && c !== '')
       setColunas(cols)
       // Uma coluna só: já escolhida. Senão, tenta a de nome igual ao tipo.
@@ -146,18 +287,29 @@ export function ArquivosSistema() {
     setColuna('')
     setColunaPop('')
     setErroArquivo('')
+    setFormatoDetectado(null)
+    setCabecalhoLido([])
   }
 
   const adicionar = async () => {
     if (!tipo) return toast.error('Escolha o tipo do arquivo')
     if (!descricao.trim()) return toast.error('Informe a descrição — é ela que aparece na escolha da simulação')
     if (!arquivo) return toast.error('Escolha o arquivo')
-    if (!coluna) return toast.error('Escolha a coluna com os valores')
+    if (erroArquivo) return toast.error(erroArquivo)
+    const itens = formatoDetectado === 'itens'
+    if (!itens && !coluna) return toast.error('Escolha a coluna com os valores')
     if (colunaPop && colunaPop === coluna) return toast.error('A coluna de população deve ser diferente da coluna de valores')
     setOcupado('Importando…')
     const { data, error } = await supabase
       .from('arquivos_sistema')
-      .insert({ tipo, descricao: descricao.trim(), arquivo: limparCaminho(arquivo), coluna, coluna_pop: colunaPop || null })
+      .insert({
+        tipo,
+        descricao: descricao.trim(),
+        arquivo: limparCaminho(arquivo),
+        coluna: itens ? '(itens)' : coluna,
+        coluna_pop: itens ? null : colunaPop || null,
+        formato: itens ? 'itens' : 'serie',
+      })
       .select('id, tipo, arquivo, coluna, coluna_pop')
       .single()
     if (error || !data) {
@@ -165,8 +317,8 @@ export function ArquivosSistema() {
       return toast.error(`Erro ao cadastrar: ${error?.message}`)
     }
     try {
-      const meses = await importarArquivo(data as any)
-      toast.success(`Arquivo importado: ${meses} meses${colunaPop ? ', com população' : ''}`)
+      const r = await importarArquivo(data as any)
+      toast.success(`Arquivo importado: ${resumoImportacao(r)}${!r.itens && colunaPop ? ', com população' : ''}`)
       limparNovo()
     } catch (e: any) {
       // Cadastro feito, importação falhou: fica na lista como "não importado"
@@ -179,8 +331,8 @@ export function ArquivosSistema() {
   const reimportar = async (a: ArquivoSistema) => {
     setOcupado(`Reimportando "${a.descricao}"…`)
     try {
-      const meses = await importarArquivo(a)
-      toast.success(`"${a.descricao}": ${meses} meses importados`)
+      const r = await importarArquivo(a)
+      toast.success(`"${a.descricao}": ${resumoImportacao(r)} importados`)
     } catch (e: any) {
       toast.error(`"${a.descricao}": ${e?.message ?? e}`, { duration: 10000 })
     }
@@ -267,9 +419,15 @@ export function ArquivosSistema() {
               />
             </div>
           </div>
+          {tipo && <FormatosAceitos tipo={tipo} />}
           <FileSelectDialog label="Arquivo" value={arquivo} onChange={escolherArquivo} />
           {erroArquivo && <p className="text-xs text-red-600">{erroArquivo}</p>}
-          {colunas.length > 1 && (
+          {arquivo && formatoDetectado && !erroArquivo && (tipo === 'capex' || tipo === 'opex') && (
+            <p className="text-xs text-emerald-700">
+              Formato reconhecido: {formatoDetectado === 'itens' ? 'lista de itens' : 'série mensal'}.
+            </p>
+          )}
+          {formatoDetectado === 'serie' && colunas.length > 1 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-w-2xl">
               <div className="space-y-1">
                 <label className="text-xs font-semibold">Coluna com os valores</label>
@@ -375,7 +533,7 @@ export function ArquivosSistema() {
                       {a.arquivo.split('/').pop()}
                     </span>
                     <span className="text-[10px] text-slate-400">
-                      coluna: {a.coluna}
+                      {a.formato === 'itens' ? 'lista de itens' : `coluna: ${a.coluna}`}
                       {a.tipo === 'demanda' && (a.coluna_pop ? ` · população: ${a.coluna_pop}` : ' · sem população')}
                     </span>
                   </td>
@@ -383,7 +541,15 @@ export function ArquivosSistema() {
                     {a.importado_em ? (
                       <>
                         <span className="text-emerald-700">
-                          {a.primeiro} a {a.ultimo} ({a.meses} meses)
+                          {a.formato === 'itens'
+                            ? `${a.itens?.length ?? 0} itens · ${a.primeiro ?? '—'} a ${a.ultimo ?? 'fim do período'}${
+                                a.tipo === 'capex'
+                                  ? ` · ${(a.itens ?? [])
+                                      .reduce((s, i) => s + i.valor, 0)
+                                      .toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })}`
+                                  : ''
+                              }`
+                            : `${a.primeiro} a ${a.ultimo} (${a.meses} meses)`}
                         </span>
                         <span className="block text-[10px] text-slate-400">importado {fmtData(a.importado_em)}</span>
                       </>

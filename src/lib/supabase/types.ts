@@ -647,6 +647,8 @@ export type Database = {
           arquivo: string
           coluna: string
           coluna_pop: string | null
+          formato: string
+          itens: Json | null
           meses: number | null
           primeiro: string | null
           ultimo: string | null
@@ -660,6 +662,8 @@ export type Database = {
           arquivo: string
           coluna: string
           coluna_pop?: string | null
+          formato?: string
+          itens?: Json | null
           meses?: number | null
           primeiro?: string | null
           ultimo?: string | null
@@ -673,6 +677,8 @@ export type Database = {
           arquivo?: string
           coluna?: string
           coluna_pop?: string | null
+          formato?: string
+          itens?: Json | null
           meses?: number | null
           primeiro?: string | null
           ultimo?: string | null

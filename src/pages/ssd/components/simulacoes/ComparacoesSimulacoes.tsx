@@ -566,6 +566,7 @@ export function ComparacoesSimulacoes({
           <Linha secao rotulo="Custos do sistema" />
           {(
             [
+              ['CAPEX do sistema', 'arq_capex'],
               ['OPEX do sistema', 'arq_opex'],
             ] as const
           ).map(([rotulo, campo]) => (

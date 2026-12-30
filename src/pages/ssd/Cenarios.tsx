@@ -22,6 +22,8 @@ import { PARAMETROS_GERAIS, conjunto, type SimulacaoGravada } from './components
 import { FluxoSimulacao } from './components/FluxoSimulacao'
 import {
   carregarSerieSistema,
+  serieDeItens,
+  capexItensForaDoPeriodo,
   carregarPopulacaoSistema,
   listarArquivosSistema,
   rotuloArquivo,
@@ -131,6 +133,8 @@ type Escolhas = {
   perdas_modo: 'calculada' | 'importada'
   id_arq_perdas: number | null
   id_arq_opex: number | null
+  /** CAPEX do sistema (outros investimentos, fora das estratégias) */
+  id_arq_capex: number | null
   /** Perdas (desde 29/12/2026): início e fim da redução (AAAA/MM), origem e
    * valor da meta, CAPEX de perdas global (R$) */
   perdas_inicio: string | null
@@ -150,6 +154,7 @@ const ESCOLHAS_VAZIAS: Escolhas = {
   perdas_modo: 'calculada',
   id_arq_perdas: null,
   id_arq_opex: null,
+  id_arq_capex: null,
   perdas_inicio: null,
   perdas_fim: null,
   perdas_meta_origem: 'cenario',
@@ -569,12 +574,49 @@ function EscolhaArquivo({
       {arquivos.length === 0 && (
         <p className="text-[11px] text-muted-foreground">Nenhum arquivo deste tipo importado.</p>
       )}
-      {sel && (
+      {sel && sel.formato !== 'itens' && (
         <p className="text-[11px] text-muted-foreground">
           {sel.descricao} · {sel.primeiro} a {sel.ultimo} ({sel.meses} meses)
         </p>
       )}
-      {naoCobre && (
+      {sel && sel.formato === 'itens' && (
+        <div className="rounded border bg-slate-50 max-h-40 overflow-auto">
+          <table className="w-full text-[11px]">
+            <thead className="bg-slate-100 sticky top-0">
+              <tr>
+                <th className="px-2 py-1 text-left font-semibold">Item</th>
+                <th className="px-2 py-1 text-right font-semibold">{sel.tipo === 'capex' ? 'Valor (R$)' : 'R$/mês'}</th>
+                <th className="px-2 py-1 text-left font-semibold whitespace-nowrap">Período</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(sel.itens || []).map((it, k) => (
+                <tr key={k} className="border-t">
+                  <td className="px-2 py-0.5">{it.descricao}</td>
+                  <td className="px-2 py-0.5 text-right font-mono">{it.valor.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}</td>
+                  <td className="px-2 py-0.5 whitespace-nowrap">
+                    {it.inicio}
+                    {' → '}
+                    {it.fim ?? (sel.tipo === 'capex' ? it.inicio + ' (único)' : 'fim do período')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            {sel.tipo === 'capex' && (
+              <tfoot>
+                <tr className="border-t font-semibold">
+                  <td className="px-2 py-1">Total</td>
+                  <td className="px-2 py-1 text-right font-mono">
+                    {(sel.itens || []).reduce((a, i) => a + i.valor, 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}
+                  </td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      )}
+      {naoCobre && sel?.formato !== 'itens' && (
         <p className="text-[11px] font-medium text-amber-700">
           O arquivo não cobre todo o período da simulação ({anoInicio}–{anoFim}); os meses sem dado entram com 0.
         </p>
@@ -994,6 +1036,7 @@ export default function Cenarios() {
         perdas_modo: row?.perdas_modo === 'importada' ? 'importada' : 'calculada',
         id_arq_perdas: row?.id_arq_perdas ?? null,
         id_arq_opex: row?.id_arq_opex ?? null,
+        id_arq_capex: row?.id_arq_capex ?? null,
         // Início da redução: escolha do usuário; na primeira vez, o valor que
         // era o parâmetro geral
         perdas_inicio: normalizarMes(row?.perdas_inicio) ?? normalizarMes(simObj.inicio_perdas),
@@ -1441,6 +1484,7 @@ export default function Cenarios() {
     // Cada série é a mesma para todas as linhas (fontes) do mês. Meses que o
     // arquivo não cobre ficam com 0 (e um aviso).
     const seriesSistema: Partial<Record<'demanda' | 'perdas' | 'opex' | 'capex' | 'capex_perdas', Record<string, number>>> = {}
+    const temposExec = (Array.from(new Set(resData.map((r: any) => r.tempo))) as string[]).sort()
     // População do arquivo de demanda importada (se o arquivo tiver a coluna)
     let popSistema: Record<string, number> | null = null
     try {
@@ -1452,12 +1496,16 @@ export default function Cenarios() {
         ['demanda', escolhas.demanda_modo === 'importada' ? escolhas.id_arq_demanda : null],
         ['perdas', escolhas.perdas_modo === 'importada' ? escolhas.id_arq_perdas : null],
         ['opex', escolhas.id_arq_opex],
+        ['capex', escolhas.id_arq_capex],
       ]
       await Promise.all(
         pedir
           .filter(([, id]) => id != null)
           .map(async ([chave, id]) => {
-            seriesSistema[chave] = await carregarSerieSistema(id as number)
+            const arq = arquivoPorId(id as number)
+            // Lista de itens (CAPEX/OPEX): a série é montada para os meses simulados
+            if (arq?.formato === 'itens') seriesSistema[chave] = serieDeItens(chave, arq.itens || [], temposExec)
+            else seriesSistema[chave] = await carregarSerieSistema(id as number)
           }),
       )
     } catch (e: any) {
@@ -1465,13 +1513,26 @@ export default function Cenarios() {
       setLoading(false)
       return
     }
-    const temposExec = Array.from(new Set(resData.map((r: any) => r.tempo))) as string[]
+    // Arquivos no formato de itens não têm "cobertura": fora dos itens o valor é 0
+    const ehItens = (chave: string) =>
+      arquivoPorId(
+        chave === 'opex' ? escolhas.id_arq_opex : chave === 'capex' ? escolhas.id_arq_capex : null,
+      )?.formato === 'itens'
+    const capexItens = arquivoPorId(escolhas.id_arq_capex)
+    if (capexItens?.formato === 'itens') {
+      const fora = capexItensForaDoPeriodo(capexItens.itens || [], temposExec)
+      if (fora > 0.5)
+        toast.warning(
+          `CAPEX do sistema: ${fora.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} dos investimentos ficam fora do período simulado.`,
+          { duration: 8000 },
+        )
+    }
     const semCobertura = (Object.entries(seriesSistema) as [string, Record<string, number>][])
+      .filter(([chave]) => !ehItens(chave))
       .filter(([, mapa]) => temposExec.some((t) => !(t in mapa)))
       .map(([chave]) => ({ demanda: 'demanda', perdas: 'perdas', opex: 'OPEX', capex: 'CAPEX', capex_perdas: 'CAPEX de perdas' })[chave])
     // CAPEX de perdas: valor global em parcelas mensais entre o início e o fim
     // da redução (só os meses dentro do período simulado entram)
-    temposExec.sort()
     const capexPerdas = distribuirCapexPerdas(
       temposExec,
       Number(escolhas.capex_perdas_global) || 0,
@@ -1494,6 +1555,7 @@ export default function Cenarios() {
       perdas: seriesSistema.perdas ? (seriesSistema.perdas[row.tempo] ?? 0) : 0,
       capex_perdas: capexPerdas.porTempo[row.tempo] ?? 0,
       opex_sistema: seriesSistema.opex ? (seriesSistema.opex[row.tempo] ?? 0) : 0,
+      capex_sistema: seriesSistema.capex ? (seriesSistema.capex[row.tempo] ?? 0) : 0,
       opex_estrategia: Number(row.opex_estrategia) || 0,
       populacao_calculada: popSistema ? (popSistema[row.tempo] ?? 0) : 0,
     }))
@@ -1657,6 +1719,8 @@ export default function Cenarios() {
           arq_perdas: escolhas.perdas_modo === 'importada' ? (arquivoPorId(escolhas.id_arq_perdas)?.descricao ?? null) : null,
           id_arq_opex: escolhas.id_arq_opex,
           arq_opex: arquivoPorId(escolhas.id_arq_opex)?.descricao ?? null,
+          id_arq_capex: escolhas.id_arq_capex,
+          arq_capex: arquivoPorId(escolhas.id_arq_capex)?.descricao ?? null,
         },
         periodo: {
           ano_inicio: filters.ano_inicio ? Number(filters.ano_inicio) : null,
@@ -2123,6 +2187,7 @@ export default function Cenarios() {
       perdas_modo: c.perdas_modo === 'importada' && existe(c.id_arq_perdas) ? 'importada' : 'calculada',
       id_arq_perdas: existe(c.id_arq_perdas),
       id_arq_opex: existe(c.id_arq_opex),
+      id_arq_capex: existe(c.id_arq_capex),
       perdas_inicio: normalizarMes(c.perdas_inicio) ?? normalizarMes(s.parametros?.globais?.inicio_perdas) ?? prev.perdas_inicio,
       perdas_fim: normalizarMes(c.perdas_fim),
       perdas_meta_origem: c.perdas_meta_origem === 'valor' ? 'valor' : 'cenario',
@@ -3187,11 +3252,22 @@ export default function Cenarios() {
                           <SeloSua />
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          Arquivo que vale para todas as fontes. Escolha "Nenhum" para simular sem esse custo. O CAPEX e o
-                          OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre; o CAPEX de perdas é informado
-                          em Demandas e perdas; qualquer outro CAPEX deve ser incluído como CAPEX de estratégia.
+                          Arquivos que valem para todas as fontes. Escolha "Nenhum" para simular sem aquele custo. O CAPEX e
+                          o OPEX das estratégias vêm dos arquivos de cada modelo e entram sempre; o CAPEX de perdas é
+                          informado em Demandas e perdas. O CAPEX do sistema é para investimentos que não pertencem a uma
+                          fonte nem a uma estratégia (ETA, reservatórios, adutoras…): entra só nos custos, sem alterar a
+                          água disponível.
                         </p>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <EscolhaArquivo
+                            rotulo="CAPEX do sistema (outros investimentos)"
+                            arquivos={arquivosDoTipo('capex')}
+                            valor={escolhas.id_arq_capex}
+                            anoInicio={filters.ano_inicio}
+                            anoFim={filters.ano_fim}
+                            permiteNenhum
+                            onChange={(id) => setEscolhas((p) => ({ ...p, id_arq_capex: id }))}
+                          />
                           <EscolhaArquivo
                             rotulo="OPEX do sistema"
                             arquivos={arquivosDoTipo('opex')}
