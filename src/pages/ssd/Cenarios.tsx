@@ -32,6 +32,7 @@ import {
 } from './arquivosSistema'
 import { agregarPorTempo, calcularIndicadores, mediaComValor, serieParaGravar } from './resultadosSimulacao'
 import { distribuirCapexPerdas, mesesEntre, normalizarMes, perdasNoMes } from './perdasSimulacao'
+import { formatarValorBR, lerValorBR } from './numeroBR'
 import {
   METRICAS,
   calcularSeriesIndicadores,
@@ -593,7 +594,7 @@ function EscolhaArquivo({
               {(sel.itens || []).map((it, k) => (
                 <tr key={k} className="border-t">
                   <td className="px-2 py-0.5">{it.descricao}</td>
-                  <td className="px-2 py-0.5 text-right font-mono">{it.valor.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}</td>
+                  <td className="px-2 py-0.5 text-right font-mono">{formatarValorBR(it.valor)}</td>
                   <td className="px-2 py-0.5 whitespace-nowrap">
                     {it.inicio}
                     {' → '}
@@ -607,7 +608,7 @@ function EscolhaArquivo({
                 <tr className="border-t font-semibold">
                   <td className="px-2 py-1">Total</td>
                   <td className="px-2 py-1 text-right font-mono">
-                    {(sel.itens || []).reduce((a, i) => a + i.valor, 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}
+                    {formatarValorBR((sel.itens || []).reduce((a, i) => a + i.valor, 0))}
                   </td>
                   <td />
                 </tr>
@@ -621,6 +622,53 @@ function EscolhaArquivo({
           O arquivo não cobre todo o período da simulação ({anoInicio}–{anoFim}); os meses sem dado entram com 0.
         </p>
       )}
+    </div>
+  )
+}
+
+// Campo de valor em R$ (CAPEX, OPEX): ao sair do campo, fica formatado com
+// milhar e 2 casas decimais (1.234.567,89). Aceita digitar com ou sem pontos.
+function CampoValorBR({
+  valor,
+  onChange,
+  placeholder,
+  className = '',
+}: {
+  valor: number | null
+  onChange: (v: number | null) => void
+  placeholder?: string
+  className?: string
+}) {
+  const [texto, setTexto] = useState(formatarValorBR(valor))
+  const [focado, setFocado] = useState(false)
+  useEffect(() => {
+    if (!focado) setTexto(formatarValorBR(valor))
+  }, [valor, focado])
+  const invalido = texto.trim() !== '' && lerValorBR(texto) === null
+  return (
+    <div className="space-y-1">
+      <div className={`relative ${className}`}>
+        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">R$</span>
+        <Input
+          inputMode="decimal"
+          className={`pl-9 text-right font-mono ${invalido ? 'border-red-400' : ''}`}
+          placeholder={placeholder}
+          value={texto}
+          onFocus={() => setFocado(true)}
+          onChange={(e) => setTexto(e.target.value.replace(/[^\d.,\s]/g, ''))}
+          onBlur={() => {
+            setFocado(false)
+            const n = lerValorBR(texto)
+            if (texto.trim() === '') onChange(null)
+            else if (n !== null) {
+              const v = Math.max(0, n)
+              onChange(v)
+              setTexto(formatarValorBR(v))
+            }
+          }}
+        />
+      </div>
+      {invalido && <p className="text-[11px] text-red-600">Valor inválido. Ex.: 1.234.567,89</p>}
     </div>
   )
 }
@@ -843,11 +891,31 @@ export default function Cenarios() {
   const [escolhas, setEscolhas] = useState<Escolhas>(ESCOLHAS_VAZIAS)
   const [escolhasCarregadas, setEscolhasCarregadas] = useState(false)
   const [arquivosSistema, setArquivosSistema] = useState<ArquivoSistema[]>([])
-  useEffect(() => {
-    listarArquivosSistema()
-      .then(setArquivosSistema)
-      .catch((e) => console.warn('[Cenarios] arquivos do sistema:', e?.message ?? e))
+  // Recarregada ao abrir, ao voltar para a aba do navegador e a cada execução:
+  // um arquivo reimportado em Configurações (ex.: lista de itens de CAPEX)
+  // ficava com os dados antigos até recarregar a página.
+  const carregarArquivosSistema = useCallback(async () => {
+    try {
+      const lista = await listarArquivosSistema()
+      setArquivosSistema(lista)
+      return lista
+    } catch (e: any) {
+      console.warn('[Cenarios] arquivos do sistema:', e?.message ?? e)
+      return null
+    }
   }, [])
+  useEffect(() => {
+    carregarArquivosSistema()
+    const aoVoltar = () => {
+      if (document.visibilityState === 'visible') carregarArquivosSistema()
+    }
+    window.addEventListener('focus', carregarArquivosSistema)
+    document.addEventListener('visibilitychange', aoVoltar)
+    return () => {
+      window.removeEventListener('focus', carregarArquivosSistema)
+      document.removeEventListener('visibilitychange', aoVoltar)
+    }
+  }, [carregarArquivosSistema])
   const arquivosDoTipo = (t: TipoArquivoSistema) => arquivosSistema.filter((a) => a.tipo === t && a.importado_em)
   const arquivoPorId = (id: number | null) => (id == null ? undefined : arquivosSistema.find((a) => a.id === id))
 
@@ -1484,6 +1552,9 @@ export default function Cenarios() {
     // Cada série é a mesma para todas as linhas (fontes) do mês. Meses que o
     // arquivo não cobre ficam com 0 (e um aviso).
     const seriesSistema: Partial<Record<'demanda' | 'perdas' | 'opex' | 'capex' | 'capex_perdas', Record<string, number>>> = {}
+    // Lista atualizada dos arquivos do sistema (pega reimportações recentes)
+    const listaArquivos = (await carregarArquivosSistema()) ?? arquivosSistema
+    const arquivoAtual = (id: number | null) => (id == null ? undefined : listaArquivos.find((a) => a.id === id))
     const temposExec = (Array.from(new Set(resData.map((r: any) => r.tempo))) as string[]).sort()
     // População do arquivo de demanda importada (se o arquivo tiver a coluna)
     let popSistema: Record<string, number> | null = null
@@ -1502,7 +1573,7 @@ export default function Cenarios() {
         pedir
           .filter(([, id]) => id != null)
           .map(async ([chave, id]) => {
-            const arq = arquivoPorId(id as number)
+            const arq = arquivoAtual(id as number)
             // Lista de itens (CAPEX/OPEX): a série é montada para os meses simulados
             if (arq?.formato === 'itens') seriesSistema[chave] = serieDeItens(chave, arq.itens || [], temposExec)
             else seriesSistema[chave] = await carregarSerieSistema(id as number)
@@ -1515,10 +1586,10 @@ export default function Cenarios() {
     }
     // Arquivos no formato de itens não têm "cobertura": fora dos itens o valor é 0
     const ehItens = (chave: string) =>
-      arquivoPorId(
+      arquivoAtual(
         chave === 'opex' ? escolhas.id_arq_opex : chave === 'capex' ? escolhas.id_arq_capex : null,
       )?.formato === 'itens'
-    const capexItens = arquivoPorId(escolhas.id_arq_capex)
+    const capexItens = arquivoAtual(escolhas.id_arq_capex)
     if (capexItens?.formato === 'itens') {
       const fora = capexItensForaDoPeriodo(capexItens.itens || [], temposExec)
       if (fora > 0.5)
@@ -3208,19 +3279,11 @@ export default function Cenarios() {
                             <label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
                               CAPEX de perdas — valor global (R$) <SeloSua />
                             </label>
-                            <Input
-                              type="number"
-                              min={0}
-                              step="1000"
+                            <CampoValorBR
                               className="max-w-[260px]"
-                              placeholder="0 = sem CAPEX de perdas"
-                              value={escolhas.capex_perdas_global ?? ''}
-                              onChange={(e) =>
-                                setEscolhas((p) => ({
-                                  ...p,
-                                  capex_perdas_global: e.target.value === '' ? null : Math.max(0, Number(e.target.value)),
-                                }))
-                              }
+                              placeholder="0,00 = sem CAPEX de perdas"
+                              valor={escolhas.capex_perdas_global}
+                              onChange={(v) => setEscolhas((p) => ({ ...p, capex_perdas_global: v }))}
                             />
                             {(() => {
                               const g = Number(escolhas.capex_perdas_global) || 0
@@ -3232,7 +3295,7 @@ export default function Cenarios() {
                               const meses = mesesEntre(inicio, fim) + 1
                               if (meses <= 0) return null
                               const brl = (v: number) =>
-                                v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
+                                v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 })
                               return (
                                 <p className="text-[11px] text-slate-600">
                                   {brl(g / meses)} por mês em {meses} meses ({inicio} a {fim}).
