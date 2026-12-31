@@ -47,7 +47,11 @@ export function GraficoCustos({ data, taxaDesconto }: { data: any[]; taxaDescont
   const [visao, setVisao] = useState<Visao>('mensal')
   const meses = useMemo(() => agregarPorTempo(data), [data])
 
-  const mensal = useMemo(() => meses.map((m) => ({ tempo: m.tempo, capex: m.capex, opex: m.opex })), [meses])
+  // Mês sem custo fica vazio (null): nada é desenhado, nem a descida até o zero
+  const mensal = useMemo(
+    () => meses.map((m) => ({ tempo: m.tempo, capex: m.capex > 0 ? m.capex : null, opex: m.opex > 0 ? m.opex : null })),
+    [meses],
+  )
 
   const anual = useMemo(() => {
     const porAno: Record<string, any> = {}
@@ -104,7 +108,7 @@ export function GraficoCustos({ data, taxaDesconto }: { data: any[]; taxaDescont
       <CardContent>
         <p className="mb-2 text-[11px] text-slate-500">
           {visao === 'mensal' &&
-            'Valores de cada mês. Períodos com valor constante aparecem como linhas horizontais; os saltos marcam o início ou o fim de um custo.'}
+            'Valor de cada mês como um traço horizontal: períodos com valor constante formam uma linha contínua; meses sem o custo ficam em branco.'}
           {visao === 'anual' &&
             'Soma de cada ano, separada por componente: mostra de onde vem o custo e deixa o OPEX visível mesmo quando há investimentos concentrados.'}
           {visao === 'acumulado' &&
@@ -113,15 +117,58 @@ export function GraficoCustos({ data, taxaDesconto }: { data: any[]; taxaDescont
         <div className="h-[360px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             {visao === 'mensal' ? (
-              <LineChart data={mensal} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" opacity={0.4} />
-                <XAxis dataKey="tempo" minTickGap={24} />
-                <YAxis tick={{ fontSize: 11 }} tickFormatter={compacto} label={{ value: 'R$/mês', angle: -90, position: 'insideLeft', style: { fontSize: 12 } }} />
-                <Tooltip formatter={(v: number) => brl(v, 2)} />
-                <Legend />
-                <Line type="stepAfter" dataKey="capex" name="CAPEX" stroke="#991b1b" strokeWidth={2.5} dot={false} />
-                <Line type="stepAfter" dataKey="opex" name="OPEX" stroke="#f87171" strokeWidth={2.5} strokeDasharray="7 4" dot={false} />
-              </LineChart>
+              // Cada mês é um traço horizontal na largura do mês (barra sem corpo,
+              // só o topo). Sem linhas verticais entre valores e sem descer a zero.
+              // Dois eixos X iguais (um oculto) para os traços de CAPEX e OPEX
+              // ocuparem o mês inteiro, sobrepostos, em vez de lado a lado.
+              <BarChart data={mensal} margin={{ top: 5, right: 30, left: 20, bottom: 5 }} barCategoryGap={0} barGap={0}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.4} vertical={false} />
+                <XAxis xAxisId="capex" dataKey="tempo" minTickGap={24} />
+                <XAxis xAxisId="opex" dataKey="tempo" hide />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={compacto} domain={[0, 'auto']} label={{ value: 'R$/mês', angle: -90, position: 'insideLeft', style: { fontSize: 12 } }} />
+                <Tooltip cursor={{ fill: '#94a3b8', fillOpacity: 0.12 }} formatter={(v: number) => brl(v, 2)} />
+                <Legend
+                  payload={[
+                    { value: 'CAPEX', type: 'line', color: '#991b1b' },
+                    { value: 'OPEX', type: 'plainline', color: '#f87171', payload: { strokeDasharray: '7 4' } as any },
+                  ]}
+                />
+                <Bar
+                  xAxisId="capex"
+                  dataKey="capex"
+                  name="CAPEX"
+                  fill="#991b1b"
+                  isAnimationActive={false}
+                  shape={(p: any) =>
+                    p.value == null || !(p.width > 0) ? <g /> : (
+                      // meio pixel a mais de cada lado: emenda os meses sem falhas
+                      <line x1={p.x - 0.5} x2={p.x + p.width + 0.5} y1={p.y} y2={p.y} stroke="#991b1b" strokeWidth={2.5} />
+                    )
+                  }
+                />
+                <Bar
+                  xAxisId="opex"
+                  dataKey="opex"
+                  name="OPEX"
+                  fill="#f87171"
+                  isAnimationActive={false}
+                  shape={(p: any) =>
+                    p.value == null || !(p.width > 0) ? <g /> : (
+                      // tracejado alinhado à posição absoluta: continua de um mês para o outro
+                      <line
+                        x1={p.x}
+                        x2={p.x + p.width}
+                        y1={p.y}
+                        y2={p.y}
+                        stroke="#f87171"
+                        strokeWidth={2.5}
+                        strokeDasharray="7 4"
+                        strokeDashoffset={p.x % 11}
+                      />
+                    )
+                  }
+                />
+              </BarChart>
             ) : visao === 'anual' ? (
               <BarChart data={anual} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                 <defs>
