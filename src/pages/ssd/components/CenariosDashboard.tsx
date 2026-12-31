@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
 import { agregarPorTempo, valorPresente } from '../resultadosSimulacao'
+import { GraficoCustos, LinhaDoTempoInvestimentos } from './CustosGraficos'
 import {
   LineChart,
   Line,
@@ -561,7 +562,7 @@ export function CaptacaoDistribuicaoTab({ data, fontesMap }: any) {
 
 // ── ABA: Financeiro ──────────────────────────────────────────────────────────────
 // Série histórica de CAPEX e OPEX + totalizadores abaixo do gráfico
-export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
+export function FinanceiroTab({ data, fontesMap, taxaDesconto, itensCapexSistema }: any) {
   const { chartData, totalCapex, totalOpex } = useDashboardData(data, fontesMap)
   // Valor presente dos custos: taxa anual convertida na taxa mensal equivalente,
   // sem desconto no primeiro mês do período (ver resultadosSimulacao.ts)
@@ -571,33 +572,8 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
 
   return (
     <div className="space-y-6">
-      <ChartWrapper title="Evolução temporal de CAPEX e OPEX" data={chartData}>
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={chartData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-            <CartesianGrid strokeDasharray="3 3" opacity={0.4} />
-            <XAxis dataKey="tempo" />
-            <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => new Intl.NumberFormat('pt-BR', { notation: 'compact' }).format(v)} label={{ value: 'R$/mês', angle: -90, position: 'insideLeft', style: { fontSize: 12 } }} />
-            <Tooltip formatter={(value: number) => formatBRL(value)} />
-            <Legend />
-            <Line
-              type="monotone"
-              dataKey="capex"
-              name="CAPEX"
-              stroke="#d97706"
-              strokeWidth={2.5}
-              dot={false}
-            />
-            <Line
-              type="monotone"
-              dataKey="opex"
-              name="OPEX"
-              stroke="#dc2626"
-              strokeWidth={2.5}
-              dot={false}
-            />
-          </LineChart>
-        </ResponsiveContainer>
-      </ChartWrapper>
+      <GraficoCustos data={data} taxaDesconto={taxaDesconto} />
+      <LinhaDoTempoInvestimentos data={data} fontesMap={fontesMap} itensCapexSistema={itensCapexSistema} />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <Card>
@@ -605,7 +581,7 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
             <CardTitle className="text-sm text-muted-foreground">Total CAPEX</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-orange-600">{formatBRL(totalCapex)}</div>
+            <div className="text-2xl font-bold text-red-800">{formatBRL(totalCapex)}</div>
           </CardContent>
         </Card>
         <Card>
@@ -613,7 +589,7 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
             <CardTitle className="text-sm text-muted-foreground">Total OPEX</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">{formatBRL(totalOpex)}</div>
+            <div className="text-2xl font-bold text-red-500">{formatBRL(totalOpex)}</div>
           </CardContent>
         </Card>
         <Card>
@@ -629,7 +605,7 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
             <CardTitle className="text-sm text-muted-foreground">Valor presente do CAPEX</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-orange-600">{formatBRL(vpCapex)}</div>
+            <div className="text-2xl font-bold text-red-800">{formatBRL(vpCapex)}</div>
           </CardContent>
         </Card>
         <Card>
@@ -637,7 +613,7 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto }: any) {
             <CardTitle className="text-sm text-muted-foreground">Valor presente do OPEX</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-600">{formatBRL(vpOpex)}</div>
+            <div className="text-2xl font-bold text-red-500">{formatBRL(vpOpex)}</div>
           </CardContent>
         </Card>
         <Card>

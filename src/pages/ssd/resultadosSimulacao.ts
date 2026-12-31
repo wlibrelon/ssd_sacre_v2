@@ -37,6 +37,8 @@ export type MesSimulacao = {
   indice: number
   capex: number
   opex: number
+  /** Custos por componente (somam capex e opex) */
+  custos: CustosMes
   perdas: number // % médio no mês
   populacao: number | null
   /** Consumo per capita resultante (L/hab./dia) = demanda ÷ população */
@@ -44,6 +46,14 @@ export type MesSimulacao = {
   /** População não atendida (hab.) = (1 − índice) × população */
   naoAtendida: number | null
   captadoPorFonte: Record<string, number>
+}
+
+export type CustosMes = {
+  capexEstrategias: number
+  capexSistema: number
+  capexPerdas: number
+  opexEstrategias: number
+  opexSistema: number
 }
 
 const media = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0)
@@ -124,6 +134,7 @@ export function agregarPorTempo(rows: any[]): MesSimulacao[] {
         indice,
         capex: capexEstrategias + capexSistema + capexPerdas,
         opex: opexEstrategias + opexSistema,
+        custos: { capexEstrategias, capexSistema, capexPerdas, opexEstrategias, opexSistema },
         perdas: media(linhas.map((r) => num(r.perdas))),
         populacao,
         consumoPc: populacao && demanda > 0 ? (demanda * 1000) / populacao / diasDoMes(tempo) : null,

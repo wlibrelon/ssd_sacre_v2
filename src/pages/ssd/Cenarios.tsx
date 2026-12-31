@@ -4131,6 +4131,12 @@ export default function Cenarios() {
                   <FinanceiroTab
                     data={data}
                     fontesMap={fontesMap}
+                    itensCapexSistema={(() => {
+                      // Itens do CAPEX do sistema usados na execução (formato de itens)
+                      const id = ultimaExecucao?.parametros?.cenarios?.id_arq_capex ?? escolhas.id_arq_capex
+                      const arq = arquivoPorId(id ?? null)
+                      return arq?.formato === 'itens' ? arq.itens : null
+                    })()}
                     taxaDesconto={ultimaExecucao?.parametros?.globais?.taxa_desconto ?? simObj?.taxa_desconto}
                   />
                 </TabsContent>
