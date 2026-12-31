@@ -562,7 +562,7 @@ export function CaptacaoDistribuicaoTab({ data, fontesMap }: any) {
 
 // ── ABA: Financeiro ──────────────────────────────────────────────────────────────
 // Série histórica de CAPEX e OPEX + totalizadores abaixo do gráfico
-export function FinanceiroTab({ data, fontesMap, taxaDesconto, itensCapexSistema }: any) {
+export function FinanceiroTab({ data, fontesMap, taxaDesconto, itensCapexSistema, itensOpexSistema }: any) {
   const { chartData, totalCapex, totalOpex } = useDashboardData(data, fontesMap)
   // Valor presente dos custos: taxa anual convertida na taxa mensal equivalente,
   // sem desconto no primeiro mês do período (ver resultadosSimulacao.ts)
@@ -573,7 +573,12 @@ export function FinanceiroTab({ data, fontesMap, taxaDesconto, itensCapexSistema
   return (
     <div className="space-y-6">
       <GraficoCustos data={data} taxaDesconto={taxaDesconto} />
-      <LinhaDoTempoInvestimentos data={data} fontesMap={fontesMap} itensCapexSistema={itensCapexSistema} />
+      <LinhaDoTempoInvestimentos
+        data={data}
+        fontesMap={fontesMap}
+        itensCapexSistema={itensCapexSistema}
+        itensOpexSistema={itensOpexSistema}
+      />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
         <Card>

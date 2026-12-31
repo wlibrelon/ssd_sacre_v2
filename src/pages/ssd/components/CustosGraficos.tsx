@@ -215,34 +215,57 @@ export function GraficoCustos({ data, taxaDesconto }: { data: any[]; taxaDescont
   )
 }
 
-// ── Linha do tempo dos investimentos ───────────────────────────────────────────
+// ── Linha do tempo dos investimentos e custos de operação ──────────────────────
+// Organizada por origem (cada estratégia por fonte, o sistema, as perdas): a
+// barra do investimento (CAPEX, sólida) fica logo acima da barra de operação
+// (OPEX, hachurada). OPEX que muda de valor aparece em trechos consecutivos na
+// mesma linha. Coluna de valor: CAPEX = total; OPEX = valor mensal (o total no
+// período fica no balão).
 
-type BarraLinhaTempo = {
-  grupo: 'Estratégias' | 'Sistema' | 'Perdas'
-  rotulo: string
-  inicio: string
-  fim: string
-  valor: number
-}
+type Segmento = { inicio: string; fim: string; valor: number; total: number }
+type LinhaTempo = { rotulo: string; tipo: 'capex' | 'opex'; segmentos: Segmento[] }
+type Origem = { titulo: string; linhas: LinhaTempo[] }
+type GrupoTempo = { nome: string; cor: string; origens: Origem[] }
 
-const COR_GRUPO: Record<BarraLinhaTempo['grupo'], string> = {
-  Estratégias: '#7f1d1d',
-  Sistema: '#b91c1c',
-  Perdas: '#e11d48',
-}
+const COR_CAPEX = '#991b1b'
+const COR_OPEX = '#f87171'
 
-/** Trechos contínuos de meses com valor > 0 numa série mensal */
-function trechos(serie: { tempo: string; valor: number }[]) {
-  const out: { inicio: string; fim: string; valor: number }[] = []
-  let atual: { inicio: string; fim: string; valor: number } | null = null
+/** Trechos contínuos de meses com valor > 0 (valor = soma do trecho) — CAPEX */
+function trechosCapex(serie: { tempo: string; valor: number }[]): Segmento[] {
+  const out: Segmento[] = []
+  let atual: Segmento | null = null
   serie.forEach(({ tempo, valor }) => {
     if (valor > 0.005) {
       if (atual && mesesEntre(atual.fim, tempo) === 1) {
         atual.fim = tempo
-        atual.valor += valor
+        atual.total += valor
+        atual.valor = atual.total
       } else {
         if (atual) out.push(atual)
-        atual = { inicio: tempo, fim: tempo, valor }
+        atual = { inicio: tempo, fim: tempo, valor, total: valor }
+      }
+    } else if (atual) {
+      out.push(atual)
+      atual = null
+    }
+  })
+  if (atual) out.push(atual)
+  return out
+}
+
+/** Trechos de valor mensal constante (valor = R$/mês; total = soma) — OPEX */
+function trechosOpex(serie: { tempo: string; valor: number }[]): Segmento[] {
+  const out: Segmento[] = []
+  let atual: Segmento | null = null
+  const igual = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.5, Math.abs(a) * 0.001)
+  serie.forEach(({ tempo, valor }) => {
+    if (valor > 0.005) {
+      if (atual && mesesEntre(atual.fim, tempo) === 1 && igual(atual.valor, valor)) {
+        atual.fim = tempo
+        atual.total += valor
+      } else {
+        if (atual) out.push(atual)
+        atual = { inicio: tempo, fim: tempo, valor, total: valor }
       }
     } else if (atual) {
       out.push(atual)
@@ -266,53 +289,93 @@ export function LinhaDoTempoInvestimentos({
   data,
   fontesMap,
   itensCapexSistema,
+  itensOpexSistema,
 }: {
   data: any[]
   fontesMap: Record<string, string>
-  /** Itens do arquivo de CAPEX do sistema (formato de itens), se houver */
+  /** Itens dos arquivos de CAPEX/OPEX do sistema (formato de itens), se houver */
   itensCapexSistema?: ItemSistema[] | null
+  itensOpexSistema?: ItemSistema[] | null
 }) {
+  const [comOpex, setComOpex] = useState(true)
   const meses = useMemo(() => agregarPorTempo(data), [data])
   const tempos = meses.map((m) => m.tempo)
 
-  const barras = useMemo<BarraLinhaTempo[]>(() => {
+  const grupos = useMemo<GrupoTempo[]>(() => {
     if (tempos.length === 0) return []
-    const lista: BarraLinhaTempo[] = []
-    // CAPEX das estratégias: por fonte + estratégias, trechos com valor
-    const grupos: Record<string, { rotulo: string; porTempo: Record<string, number[]> }> = {}
+    const ultimo = tempos[tempos.length - 1]
+    // Estratégias: por fonte + estratégias, média das linhas do mesmo mês
+    const porOrigem: Record<string, { titulo: string; capex: Record<string, number[]>; opex: Record<string, number[]> }> = {}
     data.forEach((r) => {
-      const v = Number(r.capex_estrategia) || 0
       const est = nomesEstrategias(r.estrategias)
       const chave = `${r.id_fonte}|${est}`
-      const g = (grupos[chave] ||= {
-        rotulo: `${fontesMap[String(r.id_fonte)] ?? `Fonte ${r.id_fonte}`}${est ? ` — ${est}` : ''}`,
-        porTempo: {},
+      const o = (porOrigem[chave] ||= {
+        titulo: `${fontesMap[String(r.id_fonte)] ?? `Fonte ${r.id_fonte}`}${est ? ` — ${est}` : ''}`,
+        capex: {},
+        opex: {},
       })
-      ;(g.porTempo[r.tempo] ||= []).push(v)
+      ;(o.capex[r.tempo] ||= []).push(Number(r.capex_estrategia) || 0)
+      ;(o.opex[r.tempo] ||= []).push(Number(r.opex_estrategia) || 0)
     })
-    Object.values(grupos).forEach((g) => {
-      const serie = tempos.map((t) => {
-        const vs = g.porTempo[t] || []
-        return { tempo: t, valor: vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0 }
-      })
-      trechos(serie).forEach((tr) => lista.push({ grupo: 'Estratégias', rotulo: g.rotulo, ...tr }))
-    })
-    // CAPEX do sistema: itens do arquivo (com nome e período completo) ou trechos da série
-    if (itensCapexSistema && itensCapexSistema.length > 0) {
-      itensCapexSistema.forEach((it) =>
-        lista.push({ grupo: 'Sistema', rotulo: it.descricao, inicio: it.inicio, fim: it.fim ?? it.inicio, valor: it.valor }),
-      )
-    } else {
-      trechos(meses.map((m) => ({ tempo: m.tempo, valor: m.custos.capexSistema }))).forEach((tr) =>
-        lista.push({ grupo: 'Sistema', rotulo: 'CAPEX do sistema', ...tr }),
-      )
+    const mediaMes = (m: Record<string, number[]>, t: string) => {
+      const v = m[t] || []
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0
     }
-    // CAPEX de perdas: janela do valor global
-    trechos(meses.map((m) => ({ tempo: m.tempo, valor: m.custos.capexPerdas }))).forEach((tr) =>
-      lista.push({ grupo: 'Perdas', rotulo: 'CAPEX de perdas', ...tr }),
-    )
-    return lista
-  }, [data, meses, fontesMap, itensCapexSistema])
+    const estrategias: Origem[] = Object.values(porOrigem)
+      .map((o) => ({
+        titulo: o.titulo,
+        linhas: [
+          { rotulo: 'Investimento (CAPEX)', tipo: 'capex' as const, segmentos: trechosCapex(tempos.map((t) => ({ tempo: t, valor: mediaMes(o.capex, t) }))) },
+          { rotulo: 'Operação (OPEX)', tipo: 'opex' as const, segmentos: trechosOpex(tempos.map((t) => ({ tempo: t, valor: mediaMes(o.opex, t) }))) },
+        ],
+      }))
+      .sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt-BR'))
+
+    // Sistema: itens com nome (período completo) ou trechos da série
+    const sistema: Origem[] = []
+    if (itensCapexSistema && itensCapexSistema.length > 0)
+      itensCapexSistema.forEach((it) => {
+        const fim = it.fim ?? it.inicio
+        sistema.push({
+          titulo: it.descricao,
+          linhas: [{ rotulo: 'Investimento (CAPEX)', tipo: 'capex', segmentos: [{ inicio: it.inicio, fim, valor: it.valor, total: it.valor }] }],
+        })
+      })
+    else {
+      const seg = trechosCapex(meses.map((m) => ({ tempo: m.tempo, valor: m.custos.capexSistema })))
+      if (seg.length) sistema.push({ titulo: 'CAPEX do sistema', linhas: [{ rotulo: 'Investimento (CAPEX)', tipo: 'capex', segmentos: seg }] })
+    }
+    if (itensOpexSistema && itensOpexSistema.length > 0)
+      itensOpexSistema.forEach((it) => {
+        const fim = it.fim ?? ultimo
+        const meses = Math.max(0, mesesEntre(it.inicio, fim) + 1)
+        // Item com o mesmo nome de um investimento: a operação fica logo abaixo dele
+        const par = sistema.find((o) => o.titulo.toLowerCase() === it.descricao.toLowerCase())
+        const linha: LinhaTempo = {
+          rotulo: 'Operação (OPEX)',
+          tipo: 'opex',
+          segmentos: [{ inicio: it.inicio, fim, valor: it.valor, total: it.valor * meses }],
+        }
+        if (par) par.linhas.push(linha)
+        else sistema.push({ titulo: it.descricao, linhas: [linha] })
+      })
+    else {
+      const seg = trechosOpex(meses.map((m) => ({ tempo: m.tempo, valor: m.custos.opexSistema })))
+      if (seg.length) sistema.push({ titulo: 'OPEX do sistema', linhas: [{ rotulo: 'Operação (OPEX)', tipo: 'opex', segmentos: seg }] })
+    }
+
+    // Perdas: só investimento
+    const segPerdas = trechosCapex(meses.map((m) => ({ tempo: m.tempo, valor: m.custos.capexPerdas })))
+    const perdas: Origem[] = segPerdas.length
+      ? [{ titulo: 'Redução de perdas', linhas: [{ rotulo: 'Investimento (CAPEX)', tipo: 'capex', segmentos: segPerdas }] }]
+      : []
+
+    return [
+      { nome: 'Estratégias', cor: '#7f1d1d', origens: estrategias },
+      { nome: 'Sistema (outros investimentos e custos)', cor: '#b91c1c', origens: sistema },
+      { nome: 'Perdas', cor: '#e11d48', origens: perdas },
+    ]
+  }, [data, meses, fontesMap, itensCapexSistema, itensOpexSistema])
 
   if (tempos.length === 0) return null
   const ini = tempos[0]
@@ -324,25 +387,71 @@ export function LinhaDoTempoInvestimentos({
   const passoAno = anoFim - anoIni > 30 ? 10 : anoFim - anoIni > 12 ? 5 : anoFim - anoIni > 6 ? 2 : 1
   const marcas: number[] = []
   for (let a = anoIni; a <= anoFim; a++) if ((a - anoIni) % passoAno === 0) marcas.push(a)
-  const grupos: BarraLinhaTempo['grupo'][] = ['Estratégias', 'Sistema', 'Perdas']
+
+  // Só linhas com algum trecho; OPEX some quando a caixa está desmarcada
+  const visiveis = grupos
+    .map((g) => ({
+      ...g,
+      origens: g.origens
+        .map((o) => ({ ...o, linhas: o.linhas.filter((l) => l.segmentos.length > 0 && (comOpex || l.tipo === 'capex')) }))
+        .filter((o) => o.linhas.length > 0),
+    }))
+    .filter((g) => g.origens.length > 0)
+  const todasLinhas = visiveis.flatMap((g) => g.origens.flatMap((o) => o.linhas))
+  const totalCapex = todasLinhas.filter((l) => l.tipo === 'capex').reduce((s, l) => s + l.segmentos.reduce((a, x) => a + x.total, 0), 0)
+  const totalOpex = todasLinhas
+    .filter((l) => l.tipo === 'opex')
+    .reduce(
+      (s, l) =>
+        s +
+        l.segmentos.reduce((a, x) => {
+          // Só a parte dentro do período simulado
+          const i0 = mesesEntre(ini, x.inicio) < 0 ? ini : x.inicio
+          const f0 = mesesEntre(x.fim, fimPeriodo) < 0 ? fimPeriodo : x.fim
+          const n = mesesEntre(i0, f0) + 1
+          return a + (n > 0 ? n * x.valor : 0)
+        }, 0),
+      0,
+    )
+
+  const valorLinha = (l: LinhaTempo) => {
+    if (l.tipo === 'capex') return brl(l.segmentos.reduce((a, x) => a + x.total, 0))
+    const vs = l.segmentos.map((x) => x.valor)
+    const mn = Math.min(...vs)
+    const mx = Math.max(...vs)
+    return Math.abs(mx - mn) < 0.5 ? `${brl(mn)}/mês` : `${brl(mn)} a ${brl(mx)}/mês`
+  }
+  const dica = (titulo: string, l: LinhaTempo, x: Segmento) =>
+    l.tipo === 'capex'
+      ? `${titulo} — investimento\n${brl(x.total, 2)}\n${x.inicio}${x.fim !== x.inicio ? ` a ${x.fim}` : ' (desembolso único)'}`
+      : `${titulo} — operação\n${brl(x.valor, 2)}/mês\n${x.inicio} a ${x.fim}\nTotal no trecho: ${brl(x.total, 2)}`
 
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle className="text-lg">Linha do tempo dos investimentos (CAPEX)</CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-lg">
+            Linha do tempo dos investimentos{comOpex ? ' e custos de operação' : ' (CAPEX)'}
+          </CardTitle>
+          <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+            <input type="checkbox" checked={comOpex} onChange={(e) => setComOpex(e.target.checked)} />
+            Incluir OPEX
+          </label>
+        </div>
         <p className="text-[11px] text-slate-500">
-          Cada barra é um investimento no seu período. Barras com seta passam do período simulado ({ini} a {fimPeriodo}) — só a
-          parte dentro dele entra nos resultados.
+          Cada barra mostra um custo no seu período: investimento (CAPEX, barra sólida) e, logo abaixo, a operação (OPEX, barra
+          hachurada). Barras com seta passam do período simulado ({ini} a {fimPeriodo}) — só a parte dentro dele entra nos
+          resultados. Passe o mouse sobre uma barra para ver valores e totais.
         </p>
       </CardHeader>
       <CardContent>
-        {barras.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted-foreground">Nenhum investimento (CAPEX) nesta simulação.</p>
+        {visiveis.length === 0 ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">Nenhum custo nesta simulação.</p>
         ) : (
           <div className="overflow-x-auto">
-            <div className="min-w-[720px]">
+            <div className="min-w-[760px]">
               {/* Régua de anos */}
-              <div className="grid grid-cols-[260px_1fr_130px] text-[10px] text-slate-500">
+              <div className="grid grid-cols-[300px_1fr_170px] text-[10px] text-slate-500">
                 <div />
                 <div className="relative h-5 border-b">
                   {marcas.map((a) => {
@@ -356,25 +465,26 @@ export function LinhaDoTempoInvestimentos({
                 </div>
                 <div className="pl-3 text-right font-semibold">Valor</div>
               </div>
-              {grupos.map((g) => {
-                const doGrupo = barras.filter((b) => b.grupo === g).sort((a, b) => a.inicio.localeCompare(b.inicio))
-                if (doGrupo.length === 0) return null
-                return (
-                  <div key={g} className="mt-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: COR_GRUPO[g] }}>
-                      {g === 'Estratégias' ? 'Estratégias' : g === 'Sistema' ? 'Sistema (outros investimentos)' : 'Perdas'}
-                    </p>
-                    {doGrupo.map((b, k) => {
-                      const esq = Math.max(0, pos(b.inicio))
-                      const dir = Math.min(100, pos(b.fim) + 100 / total)
-                      const antes = pos(b.inicio) < 0
-                      const depois = pos(b.fim) + 100 / total > 100
-                      const fora = dir <= 0 || esq >= 100
-                      const dica = `${b.rotulo}\n${brl(b.valor, 2)}\n${b.inicio}${b.fim !== b.inicio ? ` a ${b.fim}` : ' (desembolso único)'}`
-                      return (
-                        <div key={k} className="grid grid-cols-[260px_1fr_130px] items-center py-0.5 text-xs hover:bg-slate-50">
-                          <div className="truncate pr-2 text-slate-700" title={b.rotulo}>
-                            {b.rotulo}
+              {visiveis.map((g) => (
+                <div key={g.nome} className="mt-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: g.cor }}>
+                    {g.nome}
+                  </p>
+                  {g.origens.map((o, ko) => (
+                    <div key={ko} className="border-b border-slate-100 py-0.5 last:border-b-0">
+                      {o.linhas.map((l, kl) => (
+                        <div key={kl} className="grid grid-cols-[300px_1fr_170px] items-center py-0.5 text-xs hover:bg-slate-50">
+                          <div className="flex min-w-0 items-baseline gap-1.5 pr-2">
+                            {kl === 0 ? (
+                              <span className="truncate text-slate-700" title={o.titulo}>
+                                {o.titulo}
+                              </span>
+                            ) : (
+                              <span className="w-3 shrink-0" />
+                            )}
+                            <span className={`shrink-0 text-[10px] ${l.tipo === 'capex' ? 'text-red-800' : 'text-red-400'}`}>
+                              {kl === 0 ? `· ${l.tipo === 'capex' ? 'CAPEX' : 'OPEX'}` : `↳ ${l.rotulo}`}
+                            </span>
                           </div>
                           <div className="relative h-5">
                             {marcas.map((a) => (
@@ -384,37 +494,56 @@ export function LinhaDoTempoInvestimentos({
                                 style={{ left: `${pos(`${a}/01`)}%` }}
                               />
                             ))}
-                            {fora ? (
-                              <span className="absolute inset-y-0 left-0 text-[10px] italic text-slate-400">fora do período</span>
-                            ) : (
-                              <div
-                                title={dica}
-                                className="absolute top-1 h-3 rounded-sm"
-                                style={{
-                                  left: `${esq}%`,
-                                  width: `max(4px, ${dir - esq}%)`,
-                                  background: COR_GRUPO[b.grupo],
-                                  clipPath: depois
-                                    ? 'polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%)'
-                                    : antes
-                                      ? 'polygon(6px 0, 100% 0, 100% 100%, 6px 100%, 0 50%)'
-                                      : undefined,
-                                }}
-                              />
-                            )}
+                            {l.segmentos.map((x, kx) => {
+                              const esq = Math.max(0, pos(x.inicio))
+                              const dir = Math.min(100, pos(x.fim) + 100 / total)
+                              if (dir <= 0 || esq >= 100) return null
+                              const antes = pos(x.inicio) < 0
+                              const depois = pos(x.fim) + 100 / total > 100
+                              return (
+                                <div
+                                  key={kx}
+                                  title={dica(o.titulo, l, x)}
+                                  className="absolute top-1 h-3 rounded-sm"
+                                  style={{
+                                    left: `${esq}%`,
+                                    width: `max(4px, ${dir - esq}%)`,
+                                    background:
+                                      l.tipo === 'capex'
+                                        ? COR_CAPEX
+                                        : `repeating-linear-gradient(45deg, ${COR_OPEX} 0 2px, rgba(248, 113, 113, 0.25) 2px 5px)`,
+                                    boxShadow: l.tipo === 'opex' ? `inset 0 0 0 1px ${COR_OPEX}` : undefined,
+                                    clipPath: depois
+                                      ? 'polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%)'
+                                      : antes
+                                        ? 'polygon(6px 0, 100% 0, 100% 100%, 6px 100%, 0 50%)'
+                                        : undefined,
+                                  }}
+                                />
+                              )
+                            })}
                           </div>
-                          <div className="pl-3 text-right font-mono text-slate-700">{brl(b.valor)}</div>
+                          <div className={`pl-3 text-right font-mono ${l.tipo === 'capex' ? 'text-slate-800' : 'text-slate-500'}`}>
+                            {valorLinha(l)}
+                          </div>
                         </div>
-                      )
-                    })}
-                  </div>
-                )
-              })}
-              <div className="mt-2 grid grid-cols-[260px_1fr_130px] border-t pt-1 text-xs font-semibold">
-                <div>Total</div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ))}
+              <div className="mt-2 grid grid-cols-[300px_1fr_170px] border-t pt-1 text-xs font-semibold">
+                <div>Total de investimentos (CAPEX)</div>
                 <div />
-                <div className="pl-3 text-right font-mono">{brl(barras.reduce((s, b) => s + b.valor, 0))}</div>
+                <div className="pl-3 text-right font-mono">{brl(totalCapex)}</div>
               </div>
+              {comOpex && totalOpex > 0 && (
+                <div className="grid grid-cols-[300px_1fr_170px] text-xs font-semibold text-slate-600">
+                  <div>Total de operação no período (OPEX)</div>
+                  <div />
+                  <div className="pl-3 text-right font-mono">{brl(totalOpex)}</div>
+                </div>
+              )}
             </div>
           </div>
         )}

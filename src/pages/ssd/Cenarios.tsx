@@ -4137,6 +4137,12 @@ export default function Cenarios() {
                       const arq = arquivoPorId(id ?? null)
                       return arq?.formato === 'itens' ? arq.itens : null
                     })()}
+                    itensOpexSistema={(() => {
+                      // Itens do OPEX do sistema usados na execução (formato de itens)
+                      const id = ultimaExecucao?.parametros?.cenarios?.id_arq_opex ?? escolhas.id_arq_opex
+                      const arq = arquivoPorId(id ?? null)
+                      return arq?.formato === 'itens' ? arq.itens : null
+                    })()}
                     taxaDesconto={ultimaExecucao?.parametros?.globais?.taxa_desconto ?? simObj?.taxa_desconto}
                   />
                 </TabsContent>
